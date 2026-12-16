@@ -83,3 +83,32 @@ def load_primary_features(
     if not df.empty:
         assert df["timestamp"].dt.date.is_unique, "Duplicate dates found in primary market features!"
     return df
+
+
+def load_primary_with_onchain(
+    db: Session,
+    interval: str = "1d",
+    feature_version: str = "v1",
+    asset: str = "btc",
+) -> pd.DataFrame:
+    """Load primary price features aligned strictly by UTC date with causal on-chain features."""
+    from ml.features.onchain import ONCHAIN_FEATURE_COLS, load_onchain_daily_features
+
+    price_df = load_primary_features(db, interval=interval, feature_version=feature_version)
+    onchain_df = load_onchain_daily_features(db, asset=asset)
+    if price_df.empty or onchain_df.empty:
+        return price_df
+
+    price_df = price_df.copy()
+    onchain_df = onchain_df.copy()
+    price_df["_date"] = price_df["timestamp"].dt.date
+    onchain_df["_date"] = onchain_df["timestamp"].dt.date
+
+    merged = price_df.merge(
+        onchain_df[["_date"] + ONCHAIN_FEATURE_COLS],
+        on="_date",
+        how="inner",
+    ).drop(columns=["_date"])
+    merged = merged.sort_values("timestamp").reset_index(drop=True)
+    assert merged["timestamp"].dt.date.is_unique, "Duplicate dates after on-chain merge!"
+    return merged

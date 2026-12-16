@@ -2,7 +2,7 @@
 
 **Proposed Title:** *An Adaptive and Explainable Multimodal Intelligence Framework for Bitcoin Market Forecasting and Blockchain Transaction Risk Analytics*  
 **Source of Truth:** `docs/requirements.pdf`  
-**Status:** Phase 2 Complete — Awaiting User Approval for Phase 3
+**Status:** Phase 3 Complete — Awaiting User Approval for Phase 4
 
 ---
 
@@ -73,12 +73,12 @@ cryptointel/
 |---|---|---|---|
 | M-A | Market Data Intelligence | Collect & validate BTC-USD OHLCV, technical indicators (RSI, MACD, Bollinger, ATR, returns, MAs), UTC timestamps, lineage | `done` (4+ yr Binance BTC-USDT + Coinbase BTC-USD + causal features) |
 | M-B | Market Forecasting | 24h & 7d horizons; Naive, MA, Ridge, XGBoost, LightGBM, LSTM/GRU; prediction intervals & uncertainty | `partial` (Phase 2 price-only baselines + leakage checks `done`; XGBoost/LightGBM/LSTM/7d pending Phase 3) |
-| M-C | Volatility & Market-Regime | Historical vol, GARCH(1,1), ML comparison; regime classification (Low/Mod/High vol & trend); separate regime evaluation | `partial` (starter has rolling std only) |
+| M-C | Volatility & Market-Regime | Historical vol, GARCH(1,1), ML comparison; regime classification (Low/Mod/High vol & trend); separate regime evaluation | `partial` (EWMA, GARCH(1,1), Ridge/GBR/RF 5-fold vol_5d & vol_1d ablation `done`; regime classifier pending) |
 | M-D | Financial-News Sentiment | Permitted crypto news ingestion; FinBERT + lexicon baseline; temporal aggregation; source & timestamp storage | `partial` (CoinDesk RSS + resumable GDELT backfill with partial-failure logging; FinBERT & aggregation pending Phase 2/3) |
 | M-E | On-Chain Transaction Analytics | Public BTC network & mempool/block/tx indicators (size, fee rate, count, temporal & activity patterns within API limits) | `partial` (4+ yr CoinMetrics daily metrics + scheduled mempool snapshots; deeper analytics pending Phase 2/3) |
 | M-F | Anomaly & Risk Screening | Unsupervised Isolation Forest, LOF, Autoencoder; anomaly score + reason + severity band; labeled as *indicator requiring review, not fraud* | `partial` (starter has IF only) |
-| M-G | Adaptive Signal Fusion | Combine market, sentiment, on-chain; compare fixed ensemble vs. regime-aware adaptive weighting; ablation study | `not done` |
-| M-H | Explainable AI (XAI) | SHAP / model-specific attributions for forecasts & anomaly scores; uncertainty & model limitations | `partial` (starter has linear coef only) |
+| M-G | Adaptive Signal Fusion | Combine market, sentiment, on-chain; compare fixed ensemble vs. regime-aware adaptive weighting; ablation study | `partial` (Phase 3 rolling inverse-MAE adaptive fusion + price/on-chain ablation `done`; sentiment skipped due to 0.87% coverage) |
+| M-H | Explainable AI (XAI) | SHAP / model-specific attributions for forecasts & anomaly scores; uncertainty & model limitations | `partial` (Phase 3 TreeExplainer SHAP top-10 for best tree model `done`) |
 | M-I | Mobile Application | Full Flutter Android app with all 11 screens, interactive charts, dark/light themes, offline/stale/error states | `partial` (starter has 4 basic tabs) |
 | M-J | Admin / Monitoring | Protected RBAC admin routes/view: data freshness, API health, model version, failed jobs, alert delivery, audit logs | `not done` |
 
