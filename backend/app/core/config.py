@@ -22,9 +22,11 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60
 
     # Data provider endpoints
+    binance_klines_url: str = "https://data-api.binance.vision/api/v3/klines"
     coinbase_candles_url: str = "https://api.exchange.coinbase.com/products/BTC-USD/candles"
     coindesk_rss_url: str = "https://www.coindesk.com/arc/outboundfeeds/rss/"
     gdelt_doc_api_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"
+    coinmetrics_url: str = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
     mempool_recent_url: str = "https://mempool.space/api/mempool/recent"
     mempool_stats_url: str = "https://mempool.space/api/mempool"
     mempool_blocks_url: str = "https://mempool.space/api/v1/blocks"

@@ -71,11 +71,11 @@ cryptointel/
 
 | ID | Module | Scope & Expected Output | Status |
 |---|---|---|---|
-| M-A | Market Data Intelligence | Collect & validate BTC-USD OHLCV, technical indicators (RSI, MACD, Bollinger, ATR, returns, MAs), UTC timestamps, lineage | `done` (Coinbase OHLCV + causal technical features + Postgres lineage) |
+| M-A | Market Data Intelligence | Collect & validate BTC-USD OHLCV, technical indicators (RSI, MACD, Bollinger, ATR, returns, MAs), UTC timestamps, lineage | `done` (4+ yr Binance BTC-USDT + Coinbase BTC-USD + causal features) |
 | M-B | Market Forecasting | 24h & 7d horizons; Naive, MA, Ridge, XGBoost, LightGBM, LSTM/GRU; prediction intervals & uncertainty | `partial` (starter has Ridge only) |
 | M-C | Volatility & Market-Regime | Historical vol, GARCH(1,1), ML comparison; regime classification (Low/Mod/High vol & trend); separate regime evaluation | `partial` (starter has rolling std only) |
-| M-D | Financial-News Sentiment | Permitted crypto news ingestion; FinBERT + lexicon baseline; temporal aggregation; source & timestamp storage | `partial` (ingestion & URL/title/timestamp storage `done`; FinBERT & aggregation pending Phase 2/3) |
-| M-E | On-Chain Transaction Analytics | Public BTC network & mempool/block/tx indicators (size, fee rate, count, temporal & activity patterns within API limits) | `partial` (mempool snapshot ingestion `done`; deeper analytics pending Phase 2/3) |
+| M-D | Financial-News Sentiment | Permitted crypto news ingestion; FinBERT + lexicon baseline; temporal aggregation; source & timestamp storage | `partial` (CoinDesk RSS + resumable GDELT backfill with partial-failure logging; FinBERT & aggregation pending Phase 2/3) |
+| M-E | On-Chain Transaction Analytics | Public BTC network & mempool/block/tx indicators (size, fee rate, count, temporal & activity patterns within API limits) | `partial` (4+ yr CoinMetrics daily metrics + scheduled mempool snapshots; deeper analytics pending Phase 2/3) |
 | M-F | Anomaly & Risk Screening | Unsupervised Isolation Forest, LOF, Autoencoder; anomaly score + reason + severity band; labeled as *indicator requiring review, not fraud* | `partial` (starter has IF only) |
 | M-G | Adaptive Signal Fusion | Combine market, sentiment, on-chain; compare fixed ensemble vs. regime-aware adaptive weighting; ablation study | `not done` |
 | M-H | Explainable AI (XAI) | SHAP / model-specific attributions for forecasts & anomaly scores; uncertainty & model limitations | `partial` (starter has linear coef only) |
@@ -153,10 +153,19 @@ flowchart LR
 
 | Domain | Primary Provider | Fallback / Historical | Cost | Rate Limits & Quotas | Terms & Governance |
 |---|---|---|---|---|---|
-| **Market (OHLCV)** | Coinbase Exchange Public API (`/products/BTC-USD/candles`) | Binance Public API (`/api/v3/klines`) / CoinGecko Free | Free (no API key) | ~10 req/sec public; max 300 candles per call (paginated for multi-year history) | Public market data; record source, UTC timestamp, interval; no redistribution as a competing exchange feed |
-| **Financial News** | CoinDesk RSS + CryptoCompare News API (free tier) | GDELT 2.0 Doc API (historical research) | Free (CryptoCompare free key optional) | RSS: poll >= 15 min; CryptoCompare: ~100k calls/mo free; GDELT: polite rate limit | Store **only** article URL, publisher, publication UTC timestamp, and derived sentiment score/processed headline as permitted—never redistribute full copyrighted articles |
-| **Blockchain / On-Chain** | Mempool.space REST API (`/api/mempool/recent`, `/api/v1/blocks`, `/api/v1/mining/hashrate`) | Blockstream Esplora API (`/api/address/{addr}`) | Free (no API key) | Respectful polling (60s mempool, 10m network stats); no burst scraping | Public Bitcoin blockchain data; no wallet-owner identity claims; minimize address retention |
+| **Market (OHLCV)** | Binance Public Data API (`https://data-api.binance.vision/api/v3/klines`) | Kraken Public API / CoinGecko Demo (with attribution) | Free (no API key for Binance/Kraken) | Binance: IP/weight limits (cache on backend); CoinGecko Demo: 30 calls/min | Public app display permitted when cached on backend with disclaimer (see Section 5.1) |
+| **Financial News** | CoinDesk RSS + GDELT 2.0 Doc API | CryptoCompare News API (free tier) | Free | RSS: >=15m poll; GDELT: slow chunked backfill + backoff (429 sensitive) | Store **only** URL, publisher, UTC timestamp, headline; cite `https://www.gdeltproject.org/` for GDELT |
+| **Blockchain / On-Chain** | CoinMetrics Community API (`AdrActCnt,TxCnt,HashRate,BlkCnt`) + Mempool.space | Blockchain.com Charts API (`n-transactions`) | Free (CC BY-NC 4.0 for CoinMetrics) | CoinMetrics: 1d history (no `FeeTotUSD` on free tier); Mempool: ~250 req/min | CoinMetrics Community is **CC BY-NC 4.0** (attribution, non-commercial); public chain data only |
 | **Push Notifications** | Firebase Cloud Messaging (FCM) | Local/in-app alert polling | Free (Spark plan) | Generous free push quota | Requires user-owned Firebase project & server-side service account secret (never in Git/APK) |
+
+### 5.1 Market Data Provider Comparison (Public App Display Terms)
+
+| Provider | Public App Display Permitted? | Quoted / Verified Terms & Conditions | Source Link |
+|---|---|---|---|
+| **Coinbase Exchange API** | **No** (without written consent) | *"You may not redistribute, display, or disseminate Coinbase Market Data—or any derived works—to any third party outside your organization without prior express written consent."* | [Coinbase Market Data Terms](https://www.coinbase.com/legal/market_data) |
+| **Binance Public Data (`data-api.binance.vision`)** | **Yes** (with backend caching & disclaimer) | *"If a user redistributes any prices or data provided via a Binance API connection, Binance is not a party to, nor has any obligation regarding, any transactions or interactions between you and third parties."* Must cache on backend to respect weight/IP limits and disclaim responsibility. | [Binance Terms of Use](https://www.binance.com/en/terms) & [Binance Data API](https://data-api.binance.vision) |
+| **CoinGecko API (Free / Demo)** | **Yes** (with mandatory visible attribution) | Must display *"Powered by CoinGecko"* (or *"Data provided by CoinGecko"*) with a clickable link to `https://www.coingecko.com/en/api` in legible font >= 10pt; no raw API resale or white-labeling. | [CoinGecko API Terms](https://www.coingecko.com/en/api_terms) |
+| **Kraken Public API** | **Yes** (with attribution & backend caching) | Public REST/WebSocket endpoints require no key; displaying charts/prices in a free public app is permitted when cached on backend, attributed, and not resold as a standalone data feed or implying endorsement. | [Kraken Terms of Service](https://www.kraken.com/legal/terms) |
 
 ---
 

@@ -7,11 +7,20 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.db.session import Base
-from backend.app.db.models import IngestionRun, MarketCandle, MarketFeature, NewsItem, OnchainSnapshot
+from backend.app.db.models import (
+    BackfillCheckpoint,
+    IngestionRun,
+    MarketCandle,
+    MarketFeature,
+    NewsItem,
+    OnchainDailyMetric,
+    OnchainSnapshot,
+)
 from ml.features.technical import compute_technical_features, materialize_market_features
 from ml.ingestion.market import ingest_market_candles, validate_candle
-from ml.ingestion.news import ingest_news_items
+from ml.ingestion.news import backfill_gdelt_news, ingest_news_items
 from ml.ingestion.onchain import ingest_onchain_snapshot
+from ml.ingestion.onchain_history import ingest_onchain_daily
 
 
 @pytest.fixture()
@@ -108,3 +117,58 @@ def test_technical_features_no_lookahead_leakage(db_session):
     assert r_feat.status == "success"
     assert r_feat.records_inserted == 40
     assert db_session.query(MarketFeature).count() == 40
+
+
+def test_news_partial_status_on_source_failure(db_session):
+    now = datetime(2025, 1, 3, tzinfo=timezone.utc)
+
+    def ok_fetcher():
+        return [{"source": "coindesk_rss", "publisher": "CoinDesk", "title": "OK item", "url": "https://example.com/ok", "published_at": now}]
+
+    def failing_fetcher():
+        raise RuntimeError("429 Too Many Requests")
+
+    run = ingest_news_items(db_session, fetchers=(ok_fetcher, failing_fetcher))
+    assert run.status == "partial"
+    assert "failing_fetcher" in (run.error_message or "")
+    assert run.records_inserted == 1
+
+
+def test_gdelt_backfill_resumable_and_onchain_daily(db_session):
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2025, 1, 29, tzinfo=timezone.utc)
+    calls = []
+
+    def mock_gdelt(max_records=50, start_dt=None, end_dt=None):
+        calls.append((start_dt, end_dt))
+        if len(calls) == 2:
+            raise RuntimeError("simulated 429")
+        return [
+            {
+                "source": "gdelt_v2",
+                "publisher": "example.com",
+                "title": f"Headline {start_dt.date()}",
+                "url": f"https://example.com/{start_dt.date()}",
+                "published_at": start_dt,
+            }
+        ]
+
+    res1 = backfill_gdelt_news(db_session, start, end, chunk_days=14, sleep_seconds=0.0, max_retries=0, fetcher=mock_gdelt)
+    assert res1["status"] == "partial"
+    assert res1["chunks_done"] == 1
+    assert db_session.query(BackfillCheckpoint).count() == 1
+
+    # Resume from checkpoint -> should complete remaining chunk
+    res2 = backfill_gdelt_news(db_session, start, end, chunk_days=14, sleep_seconds=0.0, max_retries=0, fetcher=mock_gdelt)
+    assert res2["status"] == "success"
+    assert res2["chunks_done"] == 1
+    assert db_session.query(NewsItem).count() == 2
+
+    daily_rows = [
+        {"asset": "btc", "source": "coinmetrics_community", "timestamp": start + timedelta(days=i), "active_addresses": 700000.0 + i, "tx_count": 350000.0, "hash_rate": 8e8, "fee_total_usd": 5e5, "block_count": 144.0}
+        for i in range(3)
+    ]
+    r_daily = ingest_onchain_daily(db_session, records=daily_rows)
+    assert r_daily.status == "success"
+    assert r_daily.records_inserted == 3
+    assert db_session.query(OnchainDailyMetric).count() == 3

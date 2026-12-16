@@ -121,6 +121,35 @@ class OnchainSnapshot(Base):
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
+class OnchainDailyMetric(Base):
+    """Historical daily Bitcoin on-chain metrics (e.g., CoinMetrics Community CC BY-NC 4.0)."""
+    __tablename__ = "onchain_daily_metrics"
+    __table_args__ = (
+        UniqueConstraint("asset", "timestamp", "source", name="uq_onchain_daily_asset_ts_source"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset: Mapped[str] = mapped_column(String(16), default="btc", nullable=False)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    active_addresses: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tx_count: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hash_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fee_total_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    block_count: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BackfillCheckpoint(Base):
+    """Resumable cursor for slow/chunked historical backfills (e.g., GDELT)."""
+    __tablename__ = "backfill_checkpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    last_completed_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
 class AnomalyAlert(Base):
     __tablename__ = "anomaly_alerts"
 

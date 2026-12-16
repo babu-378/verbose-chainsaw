@@ -76,6 +76,54 @@ def fetch_coinbase_candles(
     return [raw_by_ts[k] for k in sorted(raw_by_ts)]
 
 
+def fetch_binance_candles(
+    days: int = 1500,
+    interval: str = "1d",
+    symbol: str = "BTCUSDT",
+    url: str | None = None,
+    session: requests.Session | None = None,
+) -> list[dict]:
+    """Fetch paginated historical candles from Binance public data API (1000/call max)."""
+    endpoint = url or get_settings().binance_klines_url
+    http = session or requests.Session()
+    now_utc = datetime.now(timezone.utc)
+    end_dt = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_dt = end_dt - timedelta(days=days)
+
+    cursor_ms = int(start_dt.timestamp() * 1000)
+    end_ms = int(end_dt.timestamp() * 1000) - 1
+    raw_by_ts: dict[datetime, dict] = {}
+
+    while cursor_ms <= end_ms:
+        resp = http.get(
+            endpoint,
+            params={
+                "symbol": symbol,
+                "interval": interval,
+                "startTime": cursor_ms,
+                "endTime": end_ms,
+                "limit": 1000,
+            },
+            headers={"User-Agent": USER_AGENT},
+            timeout=20,
+        )
+        resp.raise_for_status()
+        batch = resp.json()
+        if not batch:
+            break
+        for k in batch:
+            # Binance kline: [open_time_ms, open, high, low, close, volume, ...]
+            parsed = validate_candle([int(k[0]) // 1000, k[3], k[2], k[1], k[4], k[5]])
+            if parsed and parsed["timestamp"] < end_dt:
+                raw_by_ts[parsed["timestamp"]] = parsed
+        last_open_ms = int(batch[-1][0])
+        if last_open_ms < cursor_ms or len(batch) < 1000:
+            break
+        cursor_ms = last_open_ms + 86_400_000
+
+    return [raw_by_ts[k] for k in sorted(raw_by_ts)]
+
+
 def ingest_market_candles(
     db: Session,
     days: int = 365,
@@ -90,7 +138,12 @@ def ingest_market_candles(
     db.flush()
 
     try:
-        rows = list(candles) if candles is not None else fetch_coinbase_candles(days=days)
+        if candles is not None:
+            rows = list(candles)
+        elif source == "binance_public":
+            rows = fetch_binance_candles(days=days, interval=interval)
+        else:
+            rows = fetch_coinbase_candles(days=days)
         run.records_fetched = len(rows)
 
         existing_ts = set(
