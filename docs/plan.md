@@ -2,7 +2,7 @@
 
 **Proposed Title:** *An Adaptive and Explainable Multimodal Intelligence Framework for Bitcoin Market Forecasting and Blockchain Transaction Risk Analytics*  
 **Source of Truth:** `docs/requirements.pdf`  
-**Status:** Phase 1 Complete — Awaiting User Approval for Phase 2
+**Status:** Phase 2 Complete — Awaiting User Approval for Phase 3
 
 ---
 
@@ -72,7 +72,7 @@ cryptointel/
 | ID | Module | Scope & Expected Output | Status |
 |---|---|---|---|
 | M-A | Market Data Intelligence | Collect & validate BTC-USD OHLCV, technical indicators (RSI, MACD, Bollinger, ATR, returns, MAs), UTC timestamps, lineage | `done` (4+ yr Binance BTC-USDT + Coinbase BTC-USD + causal features) |
-| M-B | Market Forecasting | 24h & 7d horizons; Naive, MA, Ridge, XGBoost, LightGBM, LSTM/GRU; prediction intervals & uncertainty | `partial` (starter has Ridge only) |
+| M-B | Market Forecasting | 24h & 7d horizons; Naive, MA, Ridge, XGBoost, LightGBM, LSTM/GRU; prediction intervals & uncertainty | `partial` (Phase 2 price-only baselines + leakage checks `done`; XGBoost/LightGBM/LSTM/7d pending Phase 3) |
 | M-C | Volatility & Market-Regime | Historical vol, GARCH(1,1), ML comparison; regime classification (Low/Mod/High vol & trend); separate regime evaluation | `partial` (starter has rolling std only) |
 | M-D | Financial-News Sentiment | Permitted crypto news ingestion; FinBERT + lexicon baseline; temporal aggregation; source & timestamp storage | `partial` (CoinDesk RSS + resumable GDELT backfill with partial-failure logging; FinBERT & aggregation pending Phase 2/3) |
 | M-E | On-Chain Transaction Analytics | Public BTC network & mempool/block/tx indicators (size, fee rate, count, temporal & activity patterns within API limits) | `partial` (4+ yr CoinMetrics daily metrics + scheduled mempool snapshots; deeper analytics pending Phase 2/3) |
@@ -106,7 +106,7 @@ cryptointel/
 |---|---|---|---|
 | D-01 | Complete working project | Integrated, tested end-to-end system | `not done` |
 | D-02 | Full source code | Mobile, backend, ML pipelines, DB scripts, configs, deployment files | `partial` |
-| D-03 | Model artefacts | Trained weights/checkpoints, scalers, feature definitions, model cards, training scripts | `not done` |
+| D-03 | Model artefacts | Trained weights/checkpoints, scalers, feature definitions, model cards, training scripts | `partial` (Phase 2 `models/baseline_v1_2026-12-16/` artifacts + metrics saved) |
 | D-04 | Dataset & data documentation | Retrieval scripts, permitted sample datasets, data dictionary, source/terms, preprocessing | `partial` (retrieval scripts & [data_dictionary.md](research/data_dictionary.md) `done`; sample export pending) |
 | D-05 | Database & API documentation | ER diagram, Alembic migrations, OpenAPI/Swagger, sample req/res, auth guide | `partial` (PostgreSQL schema & Alembic migration `43228fa22131` `done`; ER diagram & API docs pending Phase 4/8) |
 | D-06 | Android application | Release-ready APK/AAB build config, source, icon, splash, signing/release guide | `not done` |

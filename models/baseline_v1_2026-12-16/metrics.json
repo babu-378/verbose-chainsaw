@@ -1,0 +1,230 @@
+{
+  "version": "baseline_v1",
+  "created_at_utc": "2026-12-16T11:10:46.327573+00:00",
+  "source": "binance_public (BTC-USDT, is_primary=true, price features only)",
+  "rows_total_after_dropna": 1466,
+  "split_sizes": {
+    "train": 1026,
+    "val": 220,
+    "test": 220
+  },
+  "leakage_checks": {
+    "train_range": [
+      "2022-12-10T00:00:00+00:00",
+      "2025-09-30T00:00:00+00:00"
+    ],
+    "val_range": [
+      "2025-10-01T00:00:00+00:00",
+      "2026-05-08T00:00:00+00:00"
+    ],
+    "test_range": [
+      "2026-05-09T00:00:00+00:00",
+      "2026-12-14T00:00:00+00:00"
+    ],
+    "overlap_count": 0,
+    "scaler_matches_train_max_diff": 0.0,
+    "scaler_diff_from_full_dataset": 6283.191053105431,
+    "max_abs_train_feature_target_corr": 0.04681262003307797,
+    "feature_target_correlations": {
+      "return_1d": -0.04681262003307797,
+      "return_7d": -0.001979708066637673,
+      "vol_14d": 0.013212333625966795,
+      "sma_20_ratio": -0.00548741425421564,
+      "rsi_14": 0.008927069968157675,
+      "macd": -0.01169516898824528,
+      "macd_signal": -0.005802097173827637,
+      "bb_upper": -0.03776818519648535,
+      "bb_lower": -0.046257088902266694,
+      "atr_14": -0.03965267619526698,
+      "volume_log_change": 0.022896535662693902
+    }
+  },
+  "direction_models": {
+    "a_majority_class": {
+      "val": {
+        "accuracy": 0.4909090909090909,
+        "precision": 0.4909090909090909,
+        "recall": 1.0,
+        "f1": 0.6585365853658537,
+        "confusion_matrix": [
+          [
+            0,
+            112
+          ],
+          [
+            0,
+            108
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.4636363636363636,
+        "precision": 0.4636363636363636,
+        "recall": 1.0,
+        "f1": 0.6335403726708074,
+        "confusion_matrix": [
+          [
+            0,
+            118
+          ],
+          [
+            0,
+            102
+          ]
+        ]
+      }
+    },
+    "b_persistence_today": {
+      "val": {
+        "accuracy": 0.5545454545454546,
+        "precision": 0.5462962962962963,
+        "recall": 0.5462962962962963,
+        "f1": 0.5462962962962963,
+        "confusion_matrix": [
+          [
+            63,
+            49
+          ],
+          [
+            49,
+            59
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.4590909090909091,
+        "precision": 0.4174757281553398,
+        "recall": 0.4215686274509804,
+        "f1": 0.4195121951219512,
+        "confusion_matrix": [
+          [
+            58,
+            60
+          ],
+          [
+            59,
+            43
+          ]
+        ]
+      }
+    },
+    "c_logistic_regression": {
+      "val": {
+        "accuracy": 0.4636363636363636,
+        "precision": 0.463768115942029,
+        "recall": 0.5925925925925926,
+        "f1": 0.5203252032520326,
+        "confusion_matrix": [
+          [
+            38,
+            74
+          ],
+          [
+            44,
+            64
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.4818181818181818,
+        "precision": 0.45774647887323944,
+        "recall": 0.6372549019607843,
+        "f1": 0.5327868852459017,
+        "confusion_matrix": [
+          [
+            41,
+            77
+          ],
+          [
+            37,
+            65
+          ]
+        ]
+      }
+    },
+    "d_gradient_boosting": {
+      "val": {
+        "accuracy": 0.4409090909090909,
+        "precision": 0.44360902255639095,
+        "recall": 0.5462962962962963,
+        "f1": 0.4896265560165975,
+        "confusion_matrix": [
+          [
+            38,
+            74
+          ],
+          [
+            49,
+            59
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.5181818181818182,
+        "precision": 0.4855072463768116,
+        "recall": 0.6568627450980392,
+        "f1": 0.5583333333333333,
+        "confusion_matrix": [
+          [
+            47,
+            71
+          ],
+          [
+            35,
+            67
+          ]
+        ]
+      }
+    }
+  },
+  "return_models": {
+    "a_mean_baseline": {
+      "val": {
+        "mae": 0.017990802740867822,
+        "rmse": 0.02561769010239651,
+        "directional_accuracy": 0.4909090909090909
+      },
+      "test": {
+        "mae": 0.016584728973378527,
+        "rmse": 0.02552868728957085,
+        "directional_accuracy": 0.4636363636363636
+      }
+    },
+    "b_persistence_today": {
+      "val": {
+        "mae": 0.025765171536219447,
+        "rmse": 0.03712521303407924,
+        "directional_accuracy": 0.5545454545454546
+      },
+      "test": {
+        "mae": 0.02290128065580086,
+        "rmse": 0.03180044013895244,
+        "directional_accuracy": 0.4590909090909091
+      }
+    },
+    "c_ridge_regression": {
+      "val": {
+        "mae": 0.01827999116447173,
+        "rmse": 0.025823779110316587,
+        "directional_accuracy": 0.4590909090909091
+      },
+      "test": {
+        "mae": 0.016989569125289518,
+        "rmse": 0.026193153300345426,
+        "directional_accuracy": 0.4909090909090909
+      }
+    },
+    "d_gradient_boosting": {
+      "val": {
+        "mae": 0.02122408309932371,
+        "rmse": 0.032110619109191316,
+        "directional_accuracy": 0.5409090909090909
+      },
+      "test": {
+        "mae": 0.0208120924579159,
+        "rmse": 0.03414640614918006,
+        "directional_accuracy": 0.4727272727272727
+      }
+    }
+  }
+}
