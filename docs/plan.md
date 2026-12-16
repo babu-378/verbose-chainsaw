@@ -2,7 +2,7 @@
 
 **Proposed Title:** *An Adaptive and Explainable Multimodal Intelligence Framework for Bitcoin Market Forecasting and Blockchain Transaction Risk Analytics*  
 **Source of Truth:** `docs/requirements.pdf`  
-**Status:** Awaiting User Approval (No implementation code written yet)
+**Status:** Phase 1 Complete — Awaiting User Approval for Phase 2
 
 ---
 
@@ -71,11 +71,11 @@ cryptointel/
 
 | ID | Module | Scope & Expected Output | Status |
 |---|---|---|---|
-| M-A | Market Data Intelligence | Collect & validate BTC-USD OHLCV, technical indicators (RSI, MACD, Bollinger, ATR, returns, MAs), UTC timestamps, lineage | `partial` (starter has basic Coinbase candles) |
+| M-A | Market Data Intelligence | Collect & validate BTC-USD OHLCV, technical indicators (RSI, MACD, Bollinger, ATR, returns, MAs), UTC timestamps, lineage | `done` (Coinbase OHLCV + causal technical features + Postgres lineage) |
 | M-B | Market Forecasting | 24h & 7d horizons; Naive, MA, Ridge, XGBoost, LightGBM, LSTM/GRU; prediction intervals & uncertainty | `partial` (starter has Ridge only) |
 | M-C | Volatility & Market-Regime | Historical vol, GARCH(1,1), ML comparison; regime classification (Low/Mod/High vol & trend); separate regime evaluation | `partial` (starter has rolling std only) |
-| M-D | Financial-News Sentiment | Permitted crypto news ingestion; FinBERT + lexicon baseline; temporal aggregation; source & timestamp storage | `partial` (starter has word-list only) |
-| M-E | On-Chain Transaction Analytics | Public BTC network & mempool/block/tx indicators (size, fee rate, count, temporal & activity patterns within API limits) | `partial` (starter has recent mempool only) |
+| M-D | Financial-News Sentiment | Permitted crypto news ingestion; FinBERT + lexicon baseline; temporal aggregation; source & timestamp storage | `partial` (ingestion & URL/title/timestamp storage `done`; FinBERT & aggregation pending Phase 2/3) |
+| M-E | On-Chain Transaction Analytics | Public BTC network & mempool/block/tx indicators (size, fee rate, count, temporal & activity patterns within API limits) | `partial` (mempool snapshot ingestion `done`; deeper analytics pending Phase 2/3) |
 | M-F | Anomaly & Risk Screening | Unsupervised Isolation Forest, LOF, Autoencoder; anomaly score + reason + severity band; labeled as *indicator requiring review, not fraud* | `partial` (starter has IF only) |
 | M-G | Adaptive Signal Fusion | Combine market, sentiment, on-chain; compare fixed ensemble vs. regime-aware adaptive weighting; ablation study | `not done` |
 | M-H | Explainable AI (XAI) | SHAP / model-specific attributions for forecasts & anomaly scores; uncertainty & model limitations | `partial` (starter has linear coef only) |
@@ -107,8 +107,8 @@ cryptointel/
 | D-01 | Complete working project | Integrated, tested end-to-end system | `not done` |
 | D-02 | Full source code | Mobile, backend, ML pipelines, DB scripts, configs, deployment files | `partial` |
 | D-03 | Model artefacts | Trained weights/checkpoints, scalers, feature definitions, model cards, training scripts | `not done` |
-| D-04 | Dataset & data documentation | Retrieval scripts, permitted sample datasets, data dictionary, source/terms, preprocessing | `not done` |
-| D-05 | Database & API documentation | ER diagram, Alembic migrations, OpenAPI/Swagger, sample req/res, auth guide | `not done` |
+| D-04 | Dataset & data documentation | Retrieval scripts, permitted sample datasets, data dictionary, source/terms, preprocessing | `partial` (retrieval scripts & [data_dictionary.md](research/data_dictionary.md) `done`; sample export pending) |
+| D-05 | Database & API documentation | ER diagram, Alembic migrations, OpenAPI/Swagger, sample req/res, auth guide | `partial` (PostgreSQL schema & Alembic migration `43228fa22131` `done`; ER diagram & API docs pending Phase 4/8) |
 | D-06 | Android application | Release-ready APK/AAB build config, source, icon, splash, signing/release guide | `not done` |
 | D-07 | Google Play Store support | Store listing copy/assets, privacy policy, data-safety & content-rating guide, testing track checklist | `not done` |
 | D-08 | Project report | Editable DOCX + PDF (abstract through appendices) | `not done` |
