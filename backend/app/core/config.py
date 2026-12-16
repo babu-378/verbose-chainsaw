@@ -1,0 +1,37 @@
+"""Application configuration loaded from environment variables."""
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Central settings for CryptoIntel backend and workers."""
+
+    app_name: str = "CryptoIntel API"
+    app_version: str = "1.0.0"
+    environment: str = "development"
+
+    # Database (defaults to local SQLite for zero-config dev/test; override with PostgreSQL in .env)
+    database_url: str = "sqlite:///./cryptointel_dev.db"
+
+    # Redis / Celery
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Security (override via environment in production; never commit real secrets)
+    jwt_secret_key: str = "CHANGE_ME_DEV_ONLY_SECRET"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
+
+    # Data provider endpoints
+    coinbase_candles_url: str = "https://api.exchange.coinbase.com/products/BTC-USD/candles"
+    coindesk_rss_url: str = "https://www.coindesk.com/arc/outboundfeeds/rss/"
+    gdelt_doc_api_url: str = "https://api.gdeltproject.org/api/v2/doc/doc"
+    mempool_recent_url: str = "https://mempool.space/api/mempool/recent"
+    mempool_stats_url: str = "https://mempool.space/api/mempool"
+    mempool_blocks_url: str = "https://mempool.space/api/v1/blocks"
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
