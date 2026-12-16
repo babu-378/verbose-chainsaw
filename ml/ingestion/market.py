@@ -179,6 +179,7 @@ def ingest_market_candles(
                     close=row["close"],
                     volume=row["volume"],
                     source=source,
+                    is_primary=(source == "binance_public" or symbol == "BTC-USDT" or candles is not None),
                 )
             )
             existing_utc.add(ts)

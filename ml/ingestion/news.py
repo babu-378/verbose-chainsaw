@@ -1,7 +1,10 @@
 """Permitted financial-news metadata ingestion (headline, URL, publisher, UTC timestamp only)."""
 from __future__ import annotations
 
+import argparse
+import hashlib
 import logging
+import random
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -174,44 +177,109 @@ def ingest_news_items(
     return run
 
 
+def _compute_backoff_seconds(
+    exc: Exception,
+    attempt: int,
+    base_backoff: float = 60.0,
+    max_backoff: float = 600.0,
+) -> float:
+    """Respect Retry-After header when present; otherwise exponential backoff (60s..600s)."""
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        retry_after = resp.headers.get("Retry-After")
+        if retry_after is not None:
+            try:
+                return min(max_backoff, max(1.0, float(retry_after)))
+            except ValueError:
+                pass
+    return min(max_backoff, base_backoff * (2**attempt))
+
+
+def _is_retryable_error(exc: Exception) -> bool:
+    resp = getattr(exc, "response", None)
+    if resp is not None and hasattr(resp, "status_code"):
+        return resp.status_code == 429 or 500 <= resp.status_code < 600
+    return True
+
+
 def backfill_gdelt_news(
     db: Session,
     start_dt: datetime,
     end_dt: datetime,
-    chunk_days: int = 14,
+    chunk_days: int = 7,
+    max_records: int = 50,
     sleep_seconds: float = 6.0,
-    max_retries: int = 3,
+    jitter_seconds: float = 2.0,
+    base_backoff: float = 60.0,
+    max_backoff: float = 600.0,
+    max_retries: int = 6,
+    max_chunks: int | None = None,
+    dry_run: bool = False,
     job_name: str = "gdelt_btc_backfill",
     fetcher: Callable[..., list[dict]] = fetch_gdelt_news,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Slowly backfill GDELT news in small chunks with backoff and resumable checkpoints."""
+    """Slowly backfill GDELT news backwards from newest to start_dt with backoff and checkpoints."""
+    start_utc = start_dt.astimezone(timezone.utc)
+    end_utc = end_dt.astimezone(timezone.utc)
+
     ckpt = db.scalar(select(BackfillCheckpoint).where(BackfillCheckpoint.job_name == job_name))
-    cursor = start_dt.astimezone(timezone.utc)
+    cursor_end = end_utc
     if ckpt is not None:
         ckpt_ts = ckpt.last_completed_until
         if ckpt_ts.tzinfo is None:
             ckpt_ts = ckpt_ts.replace(tzinfo=timezone.utc)
-        if ckpt_ts > cursor:
-            cursor = ckpt_ts
+        if start_utc <= ckpt_ts < cursor_end:
+            cursor_end = ckpt_ts
 
-    end_utc = end_dt.astimezone(timezone.utc)
     existing_urls = set(db.scalars(select(NewsItem.url)))
+    seen_hashes = {
+        hashlib.sha256(f"{u}".encode("utf-8")).hexdigest() for u in existing_urls
+    }
     total_inserted = 0
     total_skipped = 0
     chunks_done = 0
+    chunk_logs: list[dict] = []
 
-    while cursor < end_utc:
-        chunk_end = min(cursor + timedelta(days=chunk_days), end_utc)
+    while cursor_end > start_utc:
+        if max_chunks is not None and chunks_done >= max_chunks:
+            break
+
+        chunk_start = max(cursor_end - timedelta(days=chunk_days), start_utc)
+        if dry_run:
+            log_entry = {
+                "start": chunk_start.isoformat(),
+                "end": cursor_end.isoformat(),
+                "inserted": 0,
+                "skipped": 0,
+                "retries": 0,
+                "dry_run": True,
+            }
+            chunk_logs.append(log_entry)
+            logger.info("GDELT dry-run chunk: %s", log_entry)
+            chunks_done += 1
+            cursor_end = chunk_start
+            continue
+
         rows = None
         last_err = None
+        retries = 0
         for attempt in range(max_retries + 1):
             try:
-                rows = fetcher(max_records=50, start_dt=cursor, end_dt=chunk_end)
+                rows = fetcher(max_records=max_records, start_dt=chunk_start, end_dt=cursor_end)
                 break
             except Exception as exc:
                 last_err = exc
-                if attempt < max_retries:
-                    time.sleep(sleep_seconds * (2**attempt))
+                if attempt < max_retries and _is_retryable_error(exc):
+                    retries += 1
+                    wait_s = _compute_backoff_seconds(exc, attempt, base_backoff=base_backoff, max_backoff=max_backoff)
+                    logger.warning(
+                        "GDELT chunk %s..%s failed (%s); retry %d/%d after %.1fs",
+                        chunk_start.isoformat(), cursor_end.isoformat(), type(exc).__name__, retries, max_retries, wait_s,
+                    )
+                    sleep_fn(wait_s)
+                else:
+                    break
 
         if rows is None:
             run = IngestionRun(
@@ -220,7 +288,7 @@ def backfill_gdelt_news(
                 status="partial" if chunks_done > 0 else "failed",
                 records_inserted=total_inserted,
                 records_skipped=total_skipped,
-                error_message=f"Stopped at {cursor.isoformat()}: {type(last_err).__name__}: {last_err}",
+                error_message=f"Stopped at {cursor_end.isoformat()}: {type(last_err).__name__}: {last_err}",
                 finished_at=datetime.now(timezone.utc),
             )
             db.add(run)
@@ -230,12 +298,17 @@ def backfill_gdelt_news(
                 "chunks_done": chunks_done,
                 "inserted": total_inserted,
                 "skipped": total_skipped,
-                "resumable_from": cursor.isoformat(),
+                "resumable_from": cursor_end.isoformat(),
+                "chunks": chunk_logs,
                 "error": run.error_message,
             }
 
+        chunk_inserted = 0
+        chunk_skipped = 0
         for row in rows:
-            if row["url"] in existing_urls:
+            url_hash = hashlib.sha256(row["url"].encode("utf-8")).hexdigest()
+            if row["url"] in existing_urls or url_hash in seen_hashes:
+                chunk_skipped += 1
                 total_skipped += 1
                 continue
             db.add(
@@ -248,36 +321,86 @@ def backfill_gdelt_news(
                 )
             )
             existing_urls.add(row["url"])
+            seen_hashes.add(url_hash)
+            chunk_inserted += 1
             total_inserted += 1
 
         if ckpt is None:
-            ckpt = BackfillCheckpoint(job_name=job_name, last_completed_until=chunk_end)
+            ckpt = BackfillCheckpoint(job_name=job_name, last_completed_until=chunk_start)
             db.add(ckpt)
         else:
-            ckpt.last_completed_until = chunk_end
+            ckpt.last_completed_until = chunk_start
         db.commit()
 
-        chunks_done += 1
-        cursor = chunk_end
-        if cursor < end_utc and sleep_seconds > 0:
-            time.sleep(sleep_seconds)
+        log_entry = {
+            "start": chunk_start.isoformat(),
+            "end": cursor_end.isoformat(),
+            "inserted": chunk_inserted,
+            "skipped": chunk_skipped,
+            "retries": retries,
+        }
+        chunk_logs.append(log_entry)
+        logger.info("GDELT chunk done: %s", log_entry)
 
-    run = IngestionRun(
-        pipeline_name="news_backfill",
-        source="gdelt_v2",
-        status="success",
-        records_fetched=total_inserted + total_skipped,
-        records_inserted=total_inserted,
-        records_skipped=total_skipped,
-        finished_at=datetime.now(timezone.utc),
-    )
-    db.add(run)
-    db.commit()
+        chunks_done += 1
+        cursor_end = chunk_start
+        if cursor_end > start_utc and (max_chunks is None or chunks_done < max_chunks):
+            delay = sleep_seconds + (random.uniform(0.0, jitter_seconds) if jitter_seconds > 0 else 0.0)
+            if delay > 0:
+                sleep_fn(delay)
+
+    completed_all = cursor_end <= start_utc
+    final_status = "success" if completed_all else "partial"
+    if not dry_run:
+        run = IngestionRun(
+            pipeline_name="news_backfill",
+            source="gdelt_v2",
+            status=final_status,
+            records_fetched=total_inserted + total_skipped,
+            records_inserted=total_inserted,
+            records_skipped=total_skipped,
+            error_message=None if completed_all else f"Stopped early (max_chunks={max_chunks}) at {cursor_end.isoformat()}",
+            finished_at=datetime.now(timezone.utc),
+        )
+        db.add(run)
+        db.commit()
+
     return {
-        "status": "success",
+        "status": final_status,
         "chunks_done": chunks_done,
         "inserted": total_inserted,
         "skipped": total_skipped,
-        "resumable_from": end_utc.isoformat(),
+        "resumable_from": cursor_end.isoformat(),
+        "chunks": chunk_logs,
         "error": None,
     }
+
+
+if __name__ == "__main__":
+    from backend.app.db.session import SessionLocal
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    parser = argparse.ArgumentParser(description="Resumable backward GDELT news backfill.")
+    parser.add_argument("--start-date", default="2022-11-07", help="Oldest UTC date (YYYY-MM-DD).")
+    parser.add_argument("--end-date", default=None, help="Newest UTC date (YYYY-MM-DD, default now).")
+    parser.add_argument("--chunk-days", type=int, default=7, help="Days per GDELT chunk.")
+    parser.add_argument("--max-chunks", type=int, default=None, help="Stop after N chunks.")
+    parser.add_argument("--dry-run", action="store_true", help="Plan chunks without HTTP or DB writes.")
+    args = parser.parse_args()
+
+    s_dt = datetime.fromisoformat(args.start_date).replace(tzinfo=timezone.utc)
+    e_dt = (
+        datetime.fromisoformat(args.end_date).replace(tzinfo=timezone.utc)
+        if args.end_date
+        else datetime.now(timezone.utc)
+    )
+    with SessionLocal() as session:
+        summary = backfill_gdelt_news(
+            session,
+            start_dt=s_dt,
+            end_dt=e_dt,
+            chunk_days=args.chunk_days,
+            max_chunks=args.max_chunks,
+            dry_run=args.dry_run,
+        )
+        print(summary)

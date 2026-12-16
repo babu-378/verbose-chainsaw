@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.db.models import IngestionRun, MarketCandle, MarketFeature
+from ml.features.loader import load_primary_candles
 
 
 def compute_technical_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -61,37 +62,19 @@ def compute_technical_features(df: pd.DataFrame) -> pd.DataFrame:
 
 def materialize_market_features(
     db: Session,
-    symbol: str = "BTC-USD",
+    symbol: str = "BTC-USDT",
     interval: str = "1d",
     feature_version: str = "v1",
 ) -> IngestionRun:
-    """Read stored candles, compute causal features, and persist new feature rows."""
-    run = IngestionRun(pipeline_name="features", source=f"{symbol}:{interval}", status="running")
+    """Read primary-source candles via canonical loader, compute causal features, and persist."""
+    run = IngestionRun(pipeline_name="features", source=f"primary:{interval}", status="running")
     db.add(run)
     db.flush()
 
     try:
-        candles = db.scalars(
-            select(MarketCandle)
-            .where(MarketCandle.symbol == symbol, MarketCandle.interval == interval)
-            .order_by(MarketCandle.timestamp.asc())
-        ).all()
-
-        df = pd.DataFrame(
-            [
-                {
-                    "timestamp": c.timestamp.replace(tzinfo=timezone.utc)
-                    if c.timestamp.tzinfo is None
-                    else c.timestamp.astimezone(timezone.utc),
-                    "open": c.open,
-                    "high": c.high,
-                    "low": c.low,
-                    "close": c.close,
-                    "volume": c.volume,
-                }
-                for c in candles
-            ]
-        )
+        df = load_primary_candles(db, interval=interval)
+        if not df.empty:
+            symbol = str(df["symbol"].iloc[0])
         feat_df = compute_technical_features(df)
         run.records_fetched = len(feat_df)
 
@@ -125,6 +108,7 @@ def materialize_market_features(
                     interval=interval,
                     timestamp=ts,
                     feature_version=feature_version,
+                    is_primary=True,
                     **values,
                 )
             )

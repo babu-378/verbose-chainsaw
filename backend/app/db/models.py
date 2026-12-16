@@ -49,6 +49,7 @@ class MarketCandle(Base):
     __tablename__ = "market_candles"
     __table_args__ = (
         UniqueConstraint("symbol", "interval", "timestamp", "source", name="uq_candle_symbol_interval_ts_source"),
+        UniqueConstraint("symbol", "source", "timestamp", name="uq_candle_symbol_source_ts"),
         Index("ix_candle_lookup", "symbol", "interval", "timestamp"),
     )
 
@@ -62,6 +63,7 @@ class MarketCandle(Base):
     close: Mapped[float] = mapped_column(Float, nullable=False)
     volume: Mapped[float] = mapped_column(Float, nullable=False)
     source: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
@@ -87,6 +89,7 @@ class MarketFeature(Base):
     atr_14: Mapped[float | None] = mapped_column(Float, nullable=True)
     volume_log_change: Mapped[float | None] = mapped_column(Float, nullable=True)
     feature_version: Mapped[str] = mapped_column(String(32), default="v1", nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 

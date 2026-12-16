@@ -1,9 +1,11 @@
 """Phase 1 tests: schema, validation, deduplication, no-lookahead features, and lineage."""
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine, select
+import requests
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.app.db.session import Base
@@ -16,6 +18,7 @@ from backend.app.db.models import (
     OnchainDailyMetric,
     OnchainSnapshot,
 )
+from ml.features.loader import load_primary_candles, load_primary_features
 from ml.features.technical import compute_technical_features, materialize_market_features
 from ml.ingestion.market import ingest_market_candles, validate_candle
 from ml.ingestion.news import backfill_gdelt_news, ingest_news_items
@@ -136,13 +139,20 @@ def test_news_partial_status_on_source_failure(db_session):
 
 def test_gdelt_backfill_resumable_and_onchain_daily(db_session):
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
-    end = datetime(2025, 1, 29, tzinfo=timezone.utc)
+    end = datetime(2025, 1, 22, tzinfo=timezone.utc)  # 3 x 7-day chunks backwards
     calls = []
+    sleeps = []
 
     def mock_gdelt(max_records=50, start_dt=None, end_dt=None):
         calls.append((start_dt, end_dt))
-        if len(calls) == 2:
-            raise RuntimeError("simulated 429")
+        if len(calls) == 1:
+            # 429 with Retry-After header -> must sleep 90s and retry SAME chunk
+            resp = SimpleNamespace(status_code=429, headers={"Retry-After": "90"})
+            raise requests.HTTPError("429", response=resp)
+        if len(calls) == 3:
+            # 503 without Retry-After -> must use exponential backoff 60s
+            resp = SimpleNamespace(status_code=503, headers={})
+            raise requests.HTTPError("503", response=resp)
         return [
             {
                 "source": "gdelt_v2",
@@ -150,19 +160,52 @@ def test_gdelt_backfill_resumable_and_onchain_daily(db_session):
                 "title": f"Headline {start_dt.date()}",
                 "url": f"https://example.com/{start_dt.date()}",
                 "published_at": start_dt,
-            }
+            },
+            {
+                "source": "gdelt_v2",
+                "publisher": "example.com",
+                "title": f"Duplicate {start_dt.date()}",
+                "url": f"https://example.com/{start_dt.date()}",  # duplicate URL
+                "published_at": start_dt,
+            },
         ]
 
-    res1 = backfill_gdelt_news(db_session, start, end, chunk_days=14, sleep_seconds=0.0, max_retries=0, fetcher=mock_gdelt)
+    # Run max_chunks=2 -> stops early with status='partial'
+    res1 = backfill_gdelt_news(
+        db_session,
+        start,
+        end,
+        chunk_days=7,
+        sleep_seconds=6.0,
+        jitter_seconds=0.0,
+        base_backoff=60.0,
+        max_retries=6,
+        max_chunks=2,
+        fetcher=mock_gdelt,
+        sleep_fn=sleeps.append,
+    )
     assert res1["status"] == "partial"
-    assert res1["chunks_done"] == 1
+    assert res1["chunks_done"] == 2
+    assert res1["inserted"] == 2
+    assert res1["skipped"] == 2
+    assert 90.0 in sleeps  # Retry-After respected
+    assert 60.0 in sleeps  # Exponential backoff base=60s used on 503
     assert db_session.query(BackfillCheckpoint).count() == 1
 
-    # Resume from checkpoint -> should complete remaining chunk
-    res2 = backfill_gdelt_news(db_session, start, end, chunk_days=14, sleep_seconds=0.0, max_retries=0, fetcher=mock_gdelt)
+    # Resume from saved checkpoint -> finishes final 1 chunk -> status='success'
+    res2 = backfill_gdelt_news(
+        db_session,
+        start,
+        end,
+        chunk_days=7,
+        sleep_seconds=6.0,
+        jitter_seconds=0.0,
+        fetcher=mock_gdelt,
+        sleep_fn=sleeps.append,
+    )
     assert res2["status"] == "success"
     assert res2["chunks_done"] == 1
-    assert db_session.query(NewsItem).count() == 2
+    assert db_session.query(NewsItem).count() == 3
 
     daily_rows = [
         {"asset": "btc", "source": "coinmetrics_community", "timestamp": start + timedelta(days=i), "active_addresses": 700000.0 + i, "tx_count": 350000.0, "hash_rate": 8e8, "fee_total_usd": 5e5, "block_count": 144.0}
@@ -172,3 +215,39 @@ def test_gdelt_backfill_resumable_and_onchain_daily(db_session):
     assert r_daily.status == "success"
     assert r_daily.records_inserted == 3
     assert db_session.query(OnchainDailyMetric).count() == 3
+
+
+def test_primary_source_loader_excludes_non_primary(db_session):
+    base_ts = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    # Insert 25 Binance primary rows and 25 Coinbase excluded rows on exact same dates
+    for i in range(25):
+        ts = base_ts + timedelta(days=i)
+        db_session.add(
+            MarketCandle(
+                symbol="BTC-USDT", interval="1d", timestamp=ts,
+                open=50000 + i * 10, high=50100 + i * 10, low=49900 + i * 10, close=50050 + i * 10,
+                volume=1000.0, source="binance_public", is_primary=True,
+            )
+        )
+        db_session.add(
+            MarketCandle(
+                symbol="BTC-USD", interval="1d", timestamp=ts,
+                open=100 + i, high=110 + i, low=90 + i, close=105 + i,
+                volume=50.0, source="coinbase_exchange", is_primary=False,
+            )
+        )
+    db_session.commit()
+
+    df_candles = load_primary_candles(db_session, interval="1d")
+    assert len(df_candles) == 25
+    assert df_candles["timestamp"].dt.date.is_unique
+    assert set(df_candles["source"]) == {"binance_public"}
+    assert "coinbase_exchange" not in set(df_candles["source"])
+
+    r_feat = materialize_market_features(db_session, symbol="BTC-USDT", interval="1d")
+    assert r_feat.status == "success"
+    df_feat = load_primary_features(db_session, interval="1d")
+    assert len(df_feat) == 25
+    assert set(df_feat["symbol"]) == {"BTC-USDT"}
+    # Verify return_1d matches Binance (close ~50050 -> ~0.0002), NOT Coinbase (close ~105 -> ~0.0095)
+    assert df_feat["return_1d"].iloc[-1] < 0.001
