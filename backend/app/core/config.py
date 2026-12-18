@@ -1,6 +1,10 @@
 """Application configuration loaded from environment variables."""
 from functools import lru_cache
+from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_ROOT_ENV = str(Path(__file__).resolve().parents[3] / ".env")
 
 
 class Settings(BaseSettings):
@@ -20,6 +24,19 @@ class Settings(BaseSettings):
     jwt_secret_key: str = "CHANGE_ME_DEV_ONLY_SECRET"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
+    cors_allowed_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def _reject_wildcard_cors(cls, v: str) -> str:
+        origins = [o.strip() for o in v.split(",") if o.strip()]
+        if "*" in origins:
+            raise ValueError("Wildcard '*' is not allowed in cors_allowed_origins")
+        return ",".join(origins)
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
 
     # Data provider endpoints
     binance_klines_url: str = "https://data-api.binance.vision/api/v3/klines"
@@ -30,8 +47,10 @@ class Settings(BaseSettings):
     mempool_recent_url: str = "https://mempool.space/api/mempool/recent"
     mempool_stats_url: str = "https://mempool.space/api/mempool"
     mempool_blocks_url: str = "https://mempool.space/api/v1/blocks"
+    blockstream_recent_url: str = "https://blockstream.info/api/mempool/recent"
+    blockstream_stats_url: str = "https://blockstream.info/api/mempool"
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", _ROOT_ENV), env_file_encoding="utf-8", extra="ignore")
 
 
 @lru_cache

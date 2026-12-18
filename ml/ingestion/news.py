@@ -1,6 +1,7 @@
 """Permitted financial-news metadata ingestion (headline, URL, publisher, UTC timestamp only)."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import hashlib
 import logging
@@ -32,11 +33,22 @@ def _parse_pub_date(raw: str | None) -> datetime:
         return datetime.now(timezone.utc)
 
 
+def _get_capped(url: str, params: dict | None = None, timeout: tuple[float, float] = (3, 5), max_wall: float = 5.0) -> requests.Response:
+    """GET with short timeout and wall-clock cap across DNS IPs."""
+    ex = ThreadPoolExecutor(max_workers=1)
+    fut = ex.submit(requests.get, url, params=params, headers={"User-Agent": USER_AGENT}, timeout=timeout)
+    try:
+        resp = fut.result(timeout=max_wall)
+        resp.raise_for_status()
+        return resp
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+
 def fetch_coindesk_rss(url: str | None = None, limit: int = 25) -> list[dict]:
     """Fetch headline metadata from CoinDesk RSS (no full article bodies stored)."""
     endpoint = url or get_settings().coindesk_rss_url
-    resp = requests.get(endpoint, headers={"User-Agent": USER_AGENT}, timeout=20)
-    resp.raise_for_status()
+    resp = _get_capped(endpoint, timeout=(3, 5), max_wall=5.0)
     root = ET.fromstring(resp.content)
     items: list[dict] = []
     for item in root.iter("item"):
@@ -78,13 +90,7 @@ def fetch_gdelt_news(
     if end_dt is not None:
         params["enddatetime"] = end_dt.astimezone(timezone.utc).strftime("%Y%m%d%H%M%S")
 
-    resp = requests.get(
-        endpoint,
-        params=params,
-        headers={"User-Agent": USER_AGENT},
-        timeout=20,
-    )
-    resp.raise_for_status()
+    resp = _get_capped(endpoint, params=params, timeout=(3, 5), max_wall=5.0)
     payload = resp.json()
     items: list[dict] = []
     for art in payload.get("articles", []):
@@ -128,6 +134,7 @@ def ingest_news_items(
                 try:
                     collected.extend(fetcher())
                 except Exception as exc:
+                    logger.warning("News fetcher %s failed: %s", fetcher.__name__, exc)
                     errors.append(f"{fetcher.__name__}: {type(exc).__name__}")
             if not collected and errors:
                 raise RuntimeError("; ".join(errors))

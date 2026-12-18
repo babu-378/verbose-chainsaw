@@ -153,6 +153,39 @@ class BackfillCheckpoint(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
 
+class HistoricalHeadline(Base):
+    """Separate table for historical news headlines (e.g. HF MIT dataset) + VADER score."""
+    __tablename__ = "historical_headlines"
+    __table_args__ = (
+        UniqueConstraint("published_date", "headline_hash", "source", name="uq_hist_headline_date_hash_src"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(128), nullable=False)
+    published_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    headline: Mapped[str] = mapped_column(Text, nullable=False)
+    headline_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    dataset_label: Mapped[str | None] = mapped_column(String(32), nullable=True)  # sanity check only
+    vader_score: Mapped[float] = mapped_column(Float, nullable=False)
+    vader_label: Mapped[str] = mapped_column(String(16), nullable=False)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class DailySentimentFeature(Base):
+    """Daily aggregated sentiment (no missing-day filling; date d news -> feature day d+1)."""
+    __tablename__ = "daily_sentiment_features"
+    __table_args__ = (
+        UniqueConstraint("news_date", "source", name="uq_daily_sent_date_src"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(128), nullable=False)
+    news_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    article_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    mean_vader_score: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
 class AnomalyAlert(Base):
     __tablename__ = "anomaly_alerts"
 

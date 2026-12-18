@@ -128,8 +128,8 @@ def ingest_market_candles(
     db: Session,
     days: int = 365,
     interval: str = "1d",
-    symbol: str = "BTC-USD",
-    source: str = "coinbase_exchange",
+    symbol: str = "BTC-USDT",
+    source: str = "binance_public",
     candles: Iterable[dict] | None = None,
 ) -> IngestionRun:
     """Persist validated, deduplicated OHLCV candles and record an IngestionRun."""
@@ -137,11 +137,20 @@ def ingest_market_candles(
     db.add(run)
     db.flush()
 
+    fallback_note: str | None = None
     try:
         if candles is not None:
             rows = list(candles)
         elif source == "binance_public":
-            rows = fetch_binance_candles(days=days, interval=interval)
+            try:
+                rows = fetch_binance_candles(days=days, interval=interval)
+            except Exception as binance_exc:
+                logger.warning("Binance fetch failed (%s), falling back to Coinbase (is_primary=False)", binance_exc)
+                rows = fetch_coinbase_candles(days=days)
+                symbol = "BTC-USD"
+                source = "coinbase_exchange"
+                run.source = source
+                fallback_note = f"binance_public failed ({type(binance_exc).__name__}); used coinbase_exchange fallback"
         else:
             rows = fetch_coinbase_candles(days=days)
         run.records_fetched = len(rows)
@@ -187,7 +196,11 @@ def ingest_market_candles(
 
         run.records_inserted = inserted
         run.records_skipped = skipped
-        run.status = "success"
+        if fallback_note:
+            run.status = "partial"
+            run.error_message = fallback_note
+        else:
+            run.status = "success"
         run.finished_at = datetime.now(timezone.utc)
         db.commit()
     except Exception as exc:

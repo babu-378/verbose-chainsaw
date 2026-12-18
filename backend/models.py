@@ -33,9 +33,11 @@ def forecast(close, vol, h, test=90):
     p, contrib = fit_predict(X[20:n-h], y[20:n-h], X[-1])
     lo, hi = np.quantile(errs, [0.1, 0.9])
     last = close[-1]
+    mae = float(np.mean(np.abs(errs)))
+    naive_mae = float(np.mean(np.abs(naive)))
     return {"horizon_days": h, "model": "ridge-v1", "last_close": last,
             "predicted": last*np.exp(p), "low": last*np.exp(p+lo), "high": last*np.exp(p+hi),
-            "mae": float(np.mean(np.abs(errs))), "naive_mae": float(np.mean(np.abs(naive))),
+            "mae": mae, "naive_mae": naive_mae, "beats_naive": bool(mae < naive_mae),
             "directional_accuracy": float(np.mean(hits)), "test_days": test,
             "factors": sorted([{"name": a, "effect": float(b)} for a, b in zip(NAMES, contrib)],
                               key=lambda f: -abs(f["effect"]))}

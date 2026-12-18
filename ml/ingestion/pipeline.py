@@ -12,10 +12,10 @@ from ml.ingestion.onchain import ingest_onchain_snapshot
 def run_all(days: int = 365) -> list[dict]:
     with SessionLocal() as db:
         runs = [
-            ingest_market_candles(db, days=days),
+            ingest_market_candles(db, days=days, symbol="BTC-USDT", source="binance_public"),
             ingest_news_items(db),
             ingest_onchain_snapshot(db),
-            materialize_market_features(db),
+            materialize_market_features(db, symbol="BTC-USDT"),
         ]
         return [
             {
