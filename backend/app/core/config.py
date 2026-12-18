@@ -17,9 +17,18 @@ class Settings(BaseSettings):
     # Database (defaults to local SQLite for zero-config dev/test; override with PostgreSQL in .env)
     database_url: str = "sqlite:///./cryptointel_dev.db"
 
-    # Redis / Celery
+    # Redis / Celery (cache uses db 0; Celery broker/backend use separate db 1)
     redis_url: str = "redis://localhost:6379/0"
     redis_socket_timeout: float = 1.0
+    celery_broker_url: str = "redis://localhost:6379/1"
+    celery_result_backend: str = "redis://localhost:6379/1"
+    celery_market_interval_seconds: int = 1800
+    celery_news_interval_seconds: int = 900
+    celery_onchain_interval_seconds: int = 600
+    celery_features_cron_hour: int = 0
+    celery_features_cron_minute: int = 5
+    celery_forecast_cron_hour: int = 0
+    celery_forecast_cron_minute: int = 10
 
     # Cache & data freshness
     primary_symbol: str = "BTC-USDT"

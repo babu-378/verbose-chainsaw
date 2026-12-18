@@ -41,3 +41,4 @@ mobile/android/key.properties
 Thumbs.db
 .vscode/
 .idea/
+celerybeat-schedule*

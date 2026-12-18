@@ -14,6 +14,9 @@ from backend.app.db.models import MarketCandle, MarketFeature
 
 logger = logging.getLogger(__name__)
 
+NOTE = "Research estimate, not financial advice. Unusual does not mean fraud."
+FORECAST_NOTE = "Statistical baseline for educational purposes only, not financial advice."
+
 
 def utc_dt(dt: datetime) -> datetime:
     """Normalize naive or tz-aware datetime to UTC."""

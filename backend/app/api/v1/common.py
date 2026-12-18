@@ -5,9 +5,7 @@ from typing import Any, Callable
 from fastapi import HTTPException
 
 from backend import data
-
-NOTE = "Research estimate, not financial advice. Unusual does not mean fraud."
-FORECAST_NOTE = "Statistical baseline for educational purposes only, not financial advice."
+from backend.app.services._common import FORECAST_NOTE, NOTE
 
 
 def safe(fn: Callable[[], tuple[dict[str, Any], str, str]]) -> dict[str, Any]:

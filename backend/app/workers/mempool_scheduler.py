@@ -1,9 +1,14 @@
-"""Lightweight scheduled mempool snapshot runner (Phase 1 pre-Celery)."""
+"""DEPRECATED: Lightweight scheduled mempool snapshot runner (Phase 1 pre-Celery).
+
+Superseded by `backend.app.workers.celery_app` (`ingest_onchain` + Celery Beat).
+Kept for backward compatibility only; prefer running Celery worker + Beat per `docs/RUNNING.md`.
+"""
 from __future__ import annotations
 
 import argparse
 import logging
 import time
+import warnings
 
 from backend.app.db.session import SessionLocal
 from ml.ingestion.onchain import ingest_onchain_snapshot
@@ -12,7 +17,12 @@ logger = logging.getLogger(__name__)
 
 
 def run_scheduler(interval_seconds: int = 300, max_runs: int | None = None) -> list[dict]:
-    """Collect mempool snapshots on a fixed interval (or max_runs times)."""
+    """Collect mempool snapshots on a fixed interval (deprecated in favor of Celery Beat)."""
+    warnings.warn(
+        "mempool_scheduler is deprecated; use Celery Beat (`backend.app.workers.celery_app`) instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     results: list[dict] = []
     count = 0
     while max_runs is None or count < max_runs:

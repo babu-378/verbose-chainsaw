@@ -5,10 +5,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend import models
-from backend.app.api.v1.common import NOTE
 from backend.app.core.cache import RedisCache, get_cache, make_cache_key
 from backend.app.core.config import get_settings
-from backend.app.services._common import get_cached_or_compute, load_primary_market_series
+from backend.app.services._common import NOTE, get_cached_or_compute, load_primary_market_series
 
 
 def get_market_overview(db: Session, cache: RedisCache | None = None) -> dict[str, Any]:

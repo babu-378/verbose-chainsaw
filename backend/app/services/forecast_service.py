@@ -9,11 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend import models
-from backend.app.api.v1.common import FORECAST_NOTE
 from backend.app.core.cache import RedisCache, get_cache, make_cache_key
 from backend.app.core.config import get_settings
 from backend.app.db.models import PredictionRecord
-from backend.app.services._common import get_cached_or_compute, load_primary_market_series
+from backend.app.services._common import FORECAST_NOTE, get_cached_or_compute, load_primary_market_series
 
 logger = logging.getLogger(__name__)
 

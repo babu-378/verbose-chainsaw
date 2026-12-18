@@ -9,11 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend import data, models
-from backend.app.api.v1.common import NOTE
 from backend.app.core.cache import RedisCache, get_cache, make_cache_key
 from backend.app.core.config import get_settings
 from backend.app.db.models import DailySentimentFeature, NewsItem
-from backend.app.services._common import get_cached_or_compute, utc_dt
+from backend.app.services._common import NOTE, get_cached_or_compute, utc_dt
 
 logger = logging.getLogger(__name__)
 
