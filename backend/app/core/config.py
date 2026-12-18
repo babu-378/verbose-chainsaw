@@ -19,6 +19,18 @@ class Settings(BaseSettings):
 
     # Redis / Celery
     redis_url: str = "redis://localhost:6379/0"
+    redis_socket_timeout: float = 1.0
+
+    # Cache & data freshness
+    primary_symbol: str = "BTC-USDT"
+    market_stale_max_days: int = 2
+    news_stale_max_hours: int = 48
+    risk_fresh_max_minutes: int = 15
+    cache_key_prefix: str = "cryptointel:v1"
+    cache_ttl_market: int = 120
+    cache_ttl_forecast: int = 900
+    cache_ttl_sentiment: int = 300
+    cache_ttl_risk: int = 60
 
     # Security (override via environment in production; never commit real secrets)
     jwt_secret_key: str = "CHANGE_ME_DEV_ONLY_SECRET"

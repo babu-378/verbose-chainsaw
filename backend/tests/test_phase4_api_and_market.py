@@ -117,11 +117,24 @@ def test_fetch_market_with_fallback_never_mixes_sources(monkeypatch):
     assert rows_fb[0][4] == 44700.0
 
 
-def test_v1_endpoints_and_shim_compatibility(monkeypatch):
+def test_v1_endpoints_and_shim_compatibility(monkeypatch, db_session):
+    from backend.app.core.cache import RedisCache
+    from backend.app.db.session import get_db
+
+    class _NoCache(RedisCache):
+        def get_json(self, key):
+            return None
+        def set_json(self, key, value, ttl):
+            return False
+
     sample = _sample_candles()
     stamp = "2026-12-18T00:00:00+00:00"
     candle_ts = "2026-12-17T23:59:59+00:00"
 
+    monkeypatch.setattr("backend.app.services.market_service.get_cache", lambda: _NoCache())
+    monkeypatch.setattr("backend.app.services.forecast_service.get_cache", lambda: _NoCache())
+    monkeypatch.setattr("backend.app.services.sentiment_service.get_cache", lambda: _NoCache())
+    monkeypatch.setattr("backend.app.services.risk_service.get_cache", lambda: _NoCache())
     monkeypatch.setattr(
         market_data,
         "fetch_market_with_fallback",
@@ -145,33 +158,38 @@ def test_v1_endpoints_and_shim_compatibility(monkeypatch):
     )
 
     for application in (app_main, shim_app):
-        client = TestClient(application)
-        h = client.get("/v1/health", headers={"Origin": "http://localhost:8000"})
-        assert h.status_code == 200
-        assert h.json() == {"status": "ok"}
-        assert h.headers.get("access-control-allow-origin") == "http://localhost:8000"
+        application.dependency_overrides[get_db] = lambda: (yield db_session)
+        try:
+            client = TestClient(application)
+            h = client.get("/v1/health", headers={"Origin": "http://localhost:8000"})
+            assert h.status_code == 200
+            assert h.json() == {"status": "ok"}
+            assert h.headers.get("access-control-allow-origin") == "http://localhost:8000"
 
-        blocked = client.get("/v1/health", headers={"Origin": "https://evil.example.com"})
-        assert "access-control-allow-origin" not in blocked.headers
+            blocked = client.get("/v1/health", headers={"Origin": "https://evil.example.com"})
+            assert "access-control-allow-origin" not in blocked.headers
 
-        m = client.get("/v1/market")
-        assert m.status_code == 200
-        mj = m.json()
-        assert {"price", "change", "history", "volatility", "source", "updated", "candle_timestamp", "disclaimer"} <= mj.keys()
-        assert mj["candle_timestamp"] == candle_ts
-        assert mj["source"] == market_data.SOURCES["market"]
+            m = client.get("/v1/market")
+            assert m.status_code == 200
+            mj = m.json()
+            assert {"price", "change", "history", "volatility", "source", "updated", "candle_timestamp", "disclaimer"} <= mj.keys()
+            assert mj["candle_timestamp"] == candle_ts
+            assert mj["source"] == market_data.SOURCES["market"]
+            assert mj["data_source"] == "live"
 
-        f = client.get("/v1/forecast?days=1")
-        assert f.status_code == 200
-        fj = f.json()
-        assert isinstance(fj["beats_naive"], bool)
-        assert "educational purposes" in fj["disclaimer"].lower()
+            f = client.get("/v1/forecast?days=1")
+            assert f.status_code == 200
+            fj = f.json()
+            assert isinstance(fj["beats_naive"], bool)
+            assert "educational purposes" in fj["disclaimer"].lower()
 
-        s = client.get("/v1/sentiment")
-        assert s.status_code == 200
-        assert s.json()["counts"]["positive"] == 1
+            s = client.get("/v1/sentiment")
+            assert s.status_code == 200
+            assert s.json()["counts"]["positive"] == 1
 
-        r = client.get("/v1/risk")
-        assert r.status_code == 200
-        assert r.json()["sample_size"] == 10
-        assert r.json()["stale"] is False
+            r = client.get("/v1/risk")
+            assert r.status_code == 200
+            assert r.json()["sample_size"] == 10
+            assert r.json()["stale"] is False
+        finally:
+            application.dependency_overrides.clear()
