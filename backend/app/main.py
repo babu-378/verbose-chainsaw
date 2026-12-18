@@ -3,13 +3,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api.v1 import router as v1_router
-from backend.app.core.config import get_settings
+from backend.app.core.config import Settings, get_settings
+from backend.app.core.rate_limit import RateLimitMiddleware
+from backend.app.core.security import validate_jwt_secret
 
 
-def create_app() -> FastAPI:
+def create_app(settings_override: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
-    settings = get_settings()
+    settings = settings_override or get_settings()
+    validate_jwt_secret(settings)
     application = FastAPI(title=settings.app_name, version=settings.app_version)
+    application.add_middleware(RateLimitMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,

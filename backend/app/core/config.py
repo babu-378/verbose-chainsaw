@@ -35,8 +35,14 @@ class Settings(BaseSettings):
     # Security (override via environment in production; never commit real secrets)
     jwt_secret_key: str = "CHANGE_ME_DEV_ONLY_SECRET"
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60
+    access_token_expire_minutes: int = 30
     cors_allowed_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
+
+    # Rate limiting & proxy trust
+    rate_limit_public_per_min: int = 60
+    rate_limit_auth_per_min: int = 120
+    rate_limit_auth_endpoint_per_min: int = 5
+    trusted_proxy: bool = False
 
     @field_validator("cors_allowed_origins")
     @classmethod
