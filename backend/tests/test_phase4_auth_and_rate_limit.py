@@ -291,14 +291,93 @@ def test_rate_limiting_429_retry_after_and_redis_fail_open(db_session, monkeypat
         app.dependency_overrides.clear()
 
 
-def test_secret_validation_startup_check():
+def test_secret_validation_startup_check(caplog):
     with pytest.raises(RuntimeError, match="JWT_SECRET_KEY"):
         create_app(Settings(environment="production", jwt_secret_key="CHANGE_ME_DEV_ONLY_SECRET"))
     with pytest.raises(RuntimeError, match="JWT_SECRET_KEY"):
-        create_app(Settings(environment="production", jwt_secret_key="too_short_secret"))
+        create_app(Settings(environment="staging", jwt_secret_key="too_short_secret"))
 
     # Valid >=32 char non-placeholder secret starts cleanly in production
     prod_app = create_app(Settings(environment="production", jwt_secret_key="a" * 32))
     assert prod_app is not None
-    # Development allows default secret
-    validate_jwt_secret(Settings(environment="development", jwt_secret_key="CHANGE_ME_DEV_ONLY_SECRET"))
+    # Development logs loud warning when using default placeholder secret
+    with caplog.at_level(logging.WARNING):
+        validate_jwt_secret(Settings(environment="development", jwt_secret_key="CHANGE_ME_DEV_ONLY_SECRET"))
+    assert "SECURITY WARNING" in caplog.text
+
+
+def test_inactive_user_and_constant_time_dummy_verify(client: TestClient, db_session, monkeypatch):
+    from backend.app.api.v1 import auth as auth_mod
+
+    _, token = _register_and_login(client, "inactive@example.com", "StrongPass123!")
+
+    # Spy on verify_password to confirm Argon2 runs even when email does not exist
+    calls = []
+    orig_verify = auth_mod.verify_password
+
+    def tracked_verify(plain, hashed):
+        calls.append(hashed)
+        return orig_verify(plain, hashed)
+
+    monkeypatch.setattr(auth_mod, "verify_password", tracked_verify)
+
+    miss = client.post("/v1/auth/login", json={"email": "missing@example.com", "password": "StrongPass123!"})
+    assert miss.status_code == 401
+    assert len(calls) == 1
+    assert calls[0] == auth_mod.DUMMY_PASSWORD_HASH
+
+    # Deactivate user -> login rejected with same generic detail & existing token rejected
+    user = db_session.query(User).filter_by(email="inactive@example.com").one()
+    user.is_active = False
+    db_session.commit()
+
+    inact_login = client.post("/v1/auth/login", json={"email": "inactive@example.com", "password": "StrongPass123!"})
+    assert inact_login.status_code == 401
+    assert inact_login.json()["detail"] == miss.json()["detail"]
+    assert len(calls) == 2
+
+    assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert client.get("/v1/watchlists", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_trusted_proxy_xff_and_auth_db_down_503(db_session, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    fake_redis = FakeRateLimitRedis()
+    fake_rl = RateLimiter(client=fake_redis)
+    monkeypatch.setattr("backend.app.core.rate_limit.get_rate_limiter", lambda: fake_rl)
+    monkeypatch.setattr(
+        "backend.app.core.rate_limit.get_settings",
+        lambda: Settings(rate_limit_public_per_min=2, trusted_proxy=True),
+    )
+
+    class _DownDB:
+        def get(self, *args, **kwargs):
+            raise OperationalError("SELECT 1", {}, Exception("postgres down"))
+
+    tok = create_access_token(1, "user")
+
+    # Trusted proxy separates buckets by first X-Forwarded-For IP
+    app.dependency_overrides[get_db] = lambda: (yield db_session)
+    try:
+        tc = TestClient(app)
+        for _ in range(2):
+            assert tc.get("/v1/health", headers={"X-Forwarded-For": "203.0.113.10, 10.0.0.1"}).status_code == 200
+        assert tc.get("/v1/health", headers={"X-Forwarded-For": "203.0.113.10"}).status_code == 429
+        # Different client IP behind trusted proxy is NOT blocked
+        assert tc.get("/v1/health", headers={"X-Forwarded-For": "203.0.113.11"}).status_code == 200
+        assert any(":rl:ip:203.0.113.10:" in k for k in fake_redis.store)
+        assert any(":rl:ip:203.0.113.11:" in k for k in fake_redis.store)
+    finally:
+        app.dependency_overrides.clear()
+
+    # DB-down returns 503 on authenticated routes via security.get_current_user
+    app.dependency_overrides[get_db] = lambda: (yield _DownDB())
+    try:
+        tc = TestClient(app)
+        me_resp = tc.get("/v1/auth/me", headers={"Authorization": f"Bearer {tok}"})
+        wl_resp = tc.get("/v1/watchlists", headers={"Authorization": f"Bearer {tok}"})
+        assert me_resp.status_code == 503
+        assert wl_resp.status_code == 503
+    finally:
+        app.dependency_overrides.clear()

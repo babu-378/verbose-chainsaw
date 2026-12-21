@@ -188,6 +188,9 @@ class DailySentimentFeature(Base):
 
 class AnomalyAlert(Base):
     __tablename__ = "anomaly_alerts"
+    __table_args__ = (
+        UniqueConstraint("subject_type", "subject_id", "model_name", name="uq_anomaly_subject_model"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -209,6 +212,15 @@ class AnomalyAlert(Base):
 
 class PredictionRecord(Base):
     __tablename__ = "prediction_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "symbol",
+            "model_version",
+            "horizon_days",
+            "target_timestamp",
+            name="uq_prediction_sym_model_horizon_ts",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     symbol: Mapped[str] = mapped_column(String(32), default="BTC-USD", nullable=False)

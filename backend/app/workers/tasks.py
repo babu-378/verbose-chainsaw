@@ -3,9 +3,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
-from typing import Any
+from typing import Any, Callable
 
+import redis.exceptions
+import requests
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend import data, models
@@ -21,6 +26,24 @@ from ml.ingestion.news import ingest_news_items
 from ml.ingestion.onchain import ingest_onchain_snapshot
 
 logger = logging.getLogger(__name__)
+_TRANSIENT_INFRA_ERRORS = (
+    SQLAlchemyError,
+    redis.exceptions.RedisError,
+    ConnectionError,
+    TimeoutError,
+    requests.RequestException,
+)
+_TRANSIENT_ERR_NAMES = (
+    "SQLAlchemyError",
+    "OperationalError",
+    "InterfaceError",
+    "RedisError",
+    "ConnectionError",
+    "TimeoutError",
+    "RequestException",
+    "ReadTimeout",
+    "ConnectTimeout",
+)
 
 
 def _run_summary(run: IngestionRun, extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -165,45 +188,47 @@ def execute_anomaly_detection(db: Session, txs: list[dict] | None = None, source
 
         alerts = models.anomalies(txs)
         tx_by_id = {t["txid"]: t for t in txs if "txid" in t}
-        existing_ids = set(
-            db.scalars(
-                select(AnomalyAlert.subject_id).where(
-                    AnomalyAlert.subject_type == "tx",
-                    AnomalyAlert.model_name == "IsolationForest",
-                )
-            )
-        )
+        bind = db.get_bind()
+        dialect_name = bind.dialect.name if bind is not None else "postgresql"
 
         now_utc = datetime.now(timezone.utc)
         inserted = 0
         skipped = 0
         for item in alerts:
             txid = item["txid"]
-            if txid in existing_ids:
-                skipped += 1
-                continue
             score = float(item["score"])
             severity = "high" if score >= 0.65 else "medium" if score >= 0.55 else "low"
             raw_tx = tx_by_id.get(txid, {})
-            db.add(
-                AnomalyAlert(
-                    source=source_label or "mempool_space",
-                    subject_type="tx",
-                    subject_id=txid,
-                    timestamp=now_utc,
-                    model_name="IsolationForest",
-                    anomaly_score=score,
-                    severity=severity,
-                    reason=item["reason"],
-                    features_json={
-                        "value": raw_tx.get("value"),
-                        "fee": raw_tx.get("fee"),
-                        "vsize": raw_tx.get("vsize"),
-                    },
+            values = {
+                "source": source_label or "mempool_space",
+                "subject_type": "tx",
+                "subject_id": txid,
+                "timestamp": now_utc,
+                "model_name": "IsolationForest",
+                "anomaly_score": score,
+                "severity": severity,
+                "reason": item["reason"],
+                "features_json": {
+                    "value": raw_tx.get("value"),
+                    "fee": raw_tx.get("fee"),
+                    "vsize": raw_tx.get("vsize"),
+                },
+                "disclaimer": "Unusual pattern indicator requiring review; not confirmed fraud.",
+                "acknowledged": False,
+            }
+            if dialect_name == "sqlite":
+                stmt = sqlite_insert(AnomalyAlert).values(**values).on_conflict_do_nothing(
+                    index_elements=["subject_type", "subject_id", "model_name"]
                 )
-            )
-            existing_ids.add(txid)
-            inserted += 1
+            else:
+                stmt = pg_insert(AnomalyAlert).values(**values).on_conflict_do_nothing(
+                    constraint="uq_anomaly_subject_model"
+                )
+            res = db.execute(stmt)
+            if res.rowcount and res.rowcount > 0:
+                inserted += 1
+            else:
+                skipped += 1
 
         run.records_fetched = len(alerts)
         run.records_inserted = inserted
@@ -225,8 +250,9 @@ def execute_anomaly_detection(db: Session, txs: list[dict] | None = None, source
 
 def execute_ingest_onchain(db: Session) -> dict[str, Any]:
     """Ingest mempool snapshot (mempool.space -> Blockstream fallback) and run anomaly detection."""
+    fetched_txs: list[dict] = []
     try:
-        run = ingest_onchain_snapshot(db)
+        run = ingest_onchain_snapshot(db, txs_out=fetched_txs)
     except Exception as exc:
         logger.warning("ingest_onchain failed unexpectedly: %s", exc)
         run = IngestionRun(
@@ -242,44 +268,61 @@ def execute_ingest_onchain(db: Session) -> dict[str, Any]:
 
     extra: dict[str, Any] = {}
     if run.status in ("success", "partial"):
-        extra["anomaly_detection"] = execute_anomaly_detection(db)
+        extra["anomaly_detection"] = execute_anomaly_detection(
+            db,
+            txs=fetched_txs if fetched_txs else None,
+            source_label=run.source if fetched_txs else None,
+        )
     return _run_summary(run, extra)
+
+
+def _run_task_with_retry(task_self: Any, fn: Callable[[Session], dict[str, Any]]) -> dict[str, Any]:
+    """Run task with exponential backoff retry on transient infra errors, never on partial runs."""
+    attempt = int(getattr(getattr(task_self, "request", None), "retries", 0) or 0)
+    countdown = 15 * (2**attempt)
+    try:
+        with SessionLocal() as db:
+            result = fn(db)
+    except _TRANSIENT_INFRA_ERRORS as exc:
+        logger.warning("Transient infrastructure failure in %s (attempt %s): %s", task_self.name, attempt + 1, exc)
+        raise task_self.retry(exc=exc, countdown=countdown)
+
+    if result.get("status") == "failed":
+        err = result.get("error") or ""
+        if any(name in err for name in _TRANSIENT_ERR_NAMES):
+            logger.warning("Transient failure recorded in %s (attempt %s): %s", task_self.name, attempt + 1, err)
+            raise task_self.retry(exc=RuntimeError(err), countdown=countdown)
+    return result
 
 
 @celery_app.task(bind=True, name="backend.app.workers.tasks.ingest_market", max_retries=2, default_retry_delay=15)
 def ingest_market(self) -> dict[str, Any]:
-    with SessionLocal() as db:
-        return execute_ingest_market(db)
+    return _run_task_with_retry(self, execute_ingest_market)
 
 
 @celery_app.task(bind=True, name="backend.app.workers.tasks.ingest_news", max_retries=2, default_retry_delay=15)
 def ingest_news(self) -> dict[str, Any]:
-    with SessionLocal() as db:
-        return execute_ingest_news(db)
+    return _run_task_with_retry(self, execute_ingest_news)
 
 
 @celery_app.task(bind=True, name="backend.app.workers.tasks.ingest_onchain", max_retries=2, default_retry_delay=15)
 def ingest_onchain(self) -> dict[str, Any]:
-    with SessionLocal() as db:
-        return execute_ingest_onchain(db)
+    return _run_task_with_retry(self, execute_ingest_onchain)
 
 
 @celery_app.task(bind=True, name="backend.app.workers.tasks.materialize_features", max_retries=2, default_retry_delay=15)
 def materialize_features(self) -> dict[str, Any]:
-    with SessionLocal() as db:
-        return execute_materialize_features(db)
+    return _run_task_with_retry(self, execute_materialize_features)
 
 
 @celery_app.task(bind=True, name="backend.app.workers.tasks.refresh_forecast", max_retries=2, default_retry_delay=15)
 def refresh_forecast(self) -> dict[str, Any]:
-    with SessionLocal() as db:
-        return execute_refresh_forecast(db)
+    return _run_task_with_retry(self, execute_refresh_forecast)
 
 
 @celery_app.task(bind=True, name="backend.app.workers.tasks.run_anomaly_detection", max_retries=2, default_retry_delay=15)
 def run_anomaly_detection(self) -> dict[str, Any]:
-    with SessionLocal() as db:
-        return execute_anomaly_detection(db)
+    return _run_task_with_retry(self, execute_anomaly_detection)
 
 
 REFRESH_TASKS = {

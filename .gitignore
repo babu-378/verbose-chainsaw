@@ -42,3 +42,6 @@ Thumbs.db
 .vscode/
 .idea/
 celerybeat-schedule*
+
+# Database backups
+*.dump

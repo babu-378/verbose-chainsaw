@@ -279,5 +279,76 @@ def test_admin_refresh_endpoint_auth_whitelist_and_audit(db_session, monkeypatch
         audit = db_session.query(AuditLog).filter_by(event_type="admin.trigger_refresh").one()
         assert audit.actor_id == admin_user.id
         assert audit.resource == "task:ingest_onchain"
+
+        # 503 when Celery broker is down
+        monkeypatch.setattr(
+            REFRESH_TASKS["ingest_onchain"],
+            "apply_async",
+            lambda *a, **kw: (_ for _ in ()).throw(ConnectionError("redis broker down")),
+        )
+        down_resp = tc.post("/v1/admin/refresh/ingest_onchain", headers={"Authorization": f"Bearer {admin_tok}"})
+        assert down_resp.status_code == 503
     finally:
         app.dependency_overrides.clear()
+
+
+def test_ingest_onchain_reuses_fetched_txs_without_duplicate_http_call(db_session, monkeypatch):
+    txs = [{"txid": f"single_call_{i}", "value": 1000 * (i + 1), "fee": 500 + i * 20, "vsize": 200} for i in range(10)]
+    calls = []
+
+    def fake_get_capped(url, timeout=(3, 5), max_wall=4.5):
+        calls.append(url)
+        if url.endswith("/recent"):
+            return SimpleNamespace(json=lambda: txs)
+        return SimpleNamespace(json=lambda: {"count": 1000, "vsize": 500000})
+
+    monkeypatch.setattr(onchain_ingestion, "_get_capped", fake_get_capped)
+    monkeypatch.setattr(
+        market_data,
+        "fetch_chain_with_fallback",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Duplicate fetch_chain_with_fallback must not be called")),
+    )
+
+    res = execute_ingest_onchain(db_session)
+    assert res["status"] == "success"
+    assert res["anomaly_detection"]["inserted"] == 8
+    assert len(calls) == 2  # exactly 1 /recent + 1 /mempool stats call
+
+
+def test_celery_retries_transient_infra_errors_but_not_partial_runs(db_session, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from backend.app.workers.tasks import ingest_news, ingest_onchain
+
+    # 1. Transient DB OperationalError -> invokes self.retry with backoff & max_retries=2
+    class BrokenSessionCtx:
+        def __enter__(self):
+            raise OperationalError("SELECT 1", {}, Exception("db down"))
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("backend.app.workers.tasks.SessionLocal", lambda: BrokenSessionCtx())
+    retry_calls = []
+
+    def fake_retry(exc=None, countdown=None, **kw):
+        retry_calls.append((type(exc).__name__, countdown))
+        raise RuntimeError("retried")
+
+    monkeypatch.setattr(ingest_onchain, "retry", fake_retry)
+    assert ingest_onchain.max_retries == 2
+    with pytest.raises(RuntimeError, match="retried"):
+        ingest_onchain.run()
+    assert retry_calls == [("OperationalError", 15)]
+
+    # 2. External partial failure (e.g., GDELT down, CoinDesk ok) -> NO retry, recorded partial
+    monkeypatch.setattr("backend.app.workers.tasks.SessionLocal", lambda: db_session)
+    monkeypatch.setattr(
+        news_ingestion,
+        "fetch_coindesk_rss",
+        lambda: [{"source": "coindesk_rss", "publisher": "CoinDesk", "title": "RSS ok", "url": "https://example.com/rss", "published_at": datetime.now(timezone.utc)}],
+    )
+    monkeypatch.setattr(news_ingestion, "fetch_gdelt_news", lambda: (_ for _ in ()).throw(TimeoutError("gdelt down")))
+    retry_calls.clear()
+    res_partial = ingest_news.run()
+    assert res_partial["status"] == "partial"
+    assert retry_calls == []

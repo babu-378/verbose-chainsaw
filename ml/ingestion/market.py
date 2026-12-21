@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.http_client import get_capped
 from backend.app.db.models import IngestionRun, MarketCandle
 
 logger = logging.getLogger(__name__)
@@ -41,10 +43,11 @@ def fetch_coinbase_candles(
     granularity: int = 86400,
     url: str | None = None,
     session: requests.Session | None = None,
+    max_total_wall: float = 35.0,
 ) -> list[dict]:
     """Fetch paginated historical BTC-USD candles from Coinbase Exchange API (<=300 per call)."""
     endpoint = url or get_settings().coinbase_candles_url
-    http = session or requests.Session()
+    requester = session.get if session is not None else requests.get
     now_utc = datetime.now(timezone.utc)
     # Drop the unfinished current day so only closed candles are stored
     end_dt = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -53,10 +56,14 @@ def fetch_coinbase_candles(
     chunk_seconds = granularity * 290
     cursor = start_dt
     raw_by_ts: dict[datetime, dict] = {}
+    started = time.monotonic()
 
     while cursor < end_dt:
+        remaining = max_total_wall - (time.monotonic() - started)
+        if remaining <= 0:
+            raise TimeoutError(f"Coinbase paginated fetch exceeded {max_total_wall}s total cap")
         chunk_end = min(cursor + timedelta(seconds=chunk_seconds), end_dt)
-        resp = http.get(
+        resp = get_capped(
             endpoint,
             params={
                 "granularity": granularity,
@@ -64,9 +71,10 @@ def fetch_coinbase_candles(
                 "end": chunk_end.isoformat(),
             },
             headers={"User-Agent": USER_AGENT},
-            timeout=20,
+            timeout=(3.0, 6.0),
+            max_wall=min(8.0, remaining),
+            requester=requester,
         )
-        resp.raise_for_status()
         for row in resp.json():
             parsed = validate_candle(row)
             if parsed and parsed["timestamp"] < end_dt:
@@ -82,10 +90,11 @@ def fetch_binance_candles(
     symbol: str = "BTCUSDT",
     url: str | None = None,
     session: requests.Session | None = None,
+    max_total_wall: float = 35.0,
 ) -> list[dict]:
     """Fetch paginated historical candles from Binance public data API (1000/call max)."""
     endpoint = url or get_settings().binance_klines_url
-    http = session or requests.Session()
+    requester = session.get if session is not None else requests.get
     now_utc = datetime.now(timezone.utc)
     end_dt = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
     start_dt = end_dt - timedelta(days=days)
@@ -93,9 +102,13 @@ def fetch_binance_candles(
     cursor_ms = int(start_dt.timestamp() * 1000)
     end_ms = int(end_dt.timestamp() * 1000) - 1
     raw_by_ts: dict[datetime, dict] = {}
+    started = time.monotonic()
 
     while cursor_ms <= end_ms:
-        resp = http.get(
+        remaining = max_total_wall - (time.monotonic() - started)
+        if remaining <= 0:
+            raise TimeoutError(f"Binance paginated fetch exceeded {max_total_wall}s total cap")
+        resp = get_capped(
             endpoint,
             params={
                 "symbol": symbol,
@@ -105,9 +118,10 @@ def fetch_binance_candles(
                 "limit": 1000,
             },
             headers={"User-Agent": USER_AGENT},
-            timeout=20,
+            timeout=(3.0, 6.0),
+            max_wall=min(8.0, remaining),
+            requester=requester,
         )
-        resp.raise_for_status()
         batch = resp.json()
         if not batch:
             break

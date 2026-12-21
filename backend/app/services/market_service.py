@@ -17,10 +17,11 @@ def get_market_overview(db: Session, cache: RedisCache | None = None) -> dict[st
     key = make_cache_key("market", cfg.primary_symbol)
 
     def _compute() -> dict[str, Any]:
-        rows, stamp, src, candle_ts, data_source, stale = load_primary_market_series(db, min_rows=15)
+        rows, stamp, src, candle_ts, data_source, stale, actual_symbol = load_primary_market_series(db, min_rows=15)
         close = [x[4] for x in rows]
         return {
             "source": src,
+            "symbol": actual_symbol,
             "data_source": data_source,
             "stale": stale,
             "disclaimer": NOTE,

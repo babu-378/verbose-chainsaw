@@ -37,7 +37,7 @@ def _sample_candles(n: int = 130, base_price: float = 40000.0):
 
 
 def test_cors_settings_reject_wildcard_and_default_localhost():
-    cfg = Settings()
+    cfg = Settings(_env_file=None)
     assert cfg.cors_origins_list == ["http://localhost:8000", "http://127.0.0.1:8000"]
     assert "*" not in cfg.cors_origins_list
     with pytest.raises(ValidationError, match="Wildcard"):

@@ -1,7 +1,6 @@
 """Permitted financial-news metadata ingestion (headline, URL, publisher, UTC timestamp only)."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import argparse
 import hashlib
 import logging
@@ -17,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.http_client import get_capped
 from backend.app.db.models import BackfillCheckpoint, IngestionRun, NewsItem
 
 logger = logging.getLogger(__name__)
@@ -34,15 +34,8 @@ def _parse_pub_date(raw: str | None) -> datetime:
 
 
 def _get_capped(url: str, params: dict | None = None, timeout: tuple[float, float] = (3, 5), max_wall: float = 5.0) -> requests.Response:
-    """GET with short timeout and wall-clock cap across DNS IPs."""
-    ex = ThreadPoolExecutor(max_workers=1)
-    fut = ex.submit(requests.get, url, params=params, headers={"User-Agent": USER_AGENT}, timeout=timeout)
-    try:
-        resp = fut.result(timeout=max_wall)
-        resp.raise_for_status()
-        return resp
-    finally:
-        ex.shutdown(wait=False, cancel_futures=True)
+    """GET in a bounded daemon thread with short timeout and wall-clock cap across DNS IPs."""
+    return get_capped(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=timeout, max_wall=max_wall)
 
 
 def fetch_coindesk_rss(url: str | None = None, limit: int = 25) -> list[dict]:

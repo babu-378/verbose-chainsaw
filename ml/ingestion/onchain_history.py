@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-import requests
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.http_client import get_capped
 from backend.app.db.models import IngestionRun, OnchainDailyMetric
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,12 @@ USER_AGENT = "cryptointel-research-pipeline/1.0"
 DEFAULT_METRICS = "AdrActCnt,TxCnt,HashRate,BlkCnt"
 
 
-def fetch_coinmetrics_daily(days: int = 1500, asset: str = "btc", url: str | None = None) -> list[dict]:
+def fetch_coinmetrics_daily(
+    days: int = 1500,
+    asset: str = "btc",
+    url: str | None = None,
+    max_total_wall: float = 35.0,
+) -> list[dict]:
     """Fetch paginated daily on-chain metrics from CoinMetrics Community API."""
     endpoint = url or get_settings().coinmetrics_url
     end_dt = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -34,10 +40,19 @@ def fetch_coinmetrics_daily(days: int = 1500, asset: str = "btc", url: str | Non
     rows: list[dict] = []
     next_url: str | None = endpoint
     next_params: dict | None = params
+    started = time.monotonic()
 
     while next_url:
-        resp = requests.get(next_url, params=next_params, headers={"User-Agent": USER_AGENT}, timeout=30)
-        resp.raise_for_status()
+        remaining = max_total_wall - (time.monotonic() - started)
+        if remaining <= 0:
+            raise TimeoutError(f"CoinMetrics paginated fetch exceeded {max_total_wall}s total cap")
+        resp = get_capped(
+            next_url,
+            params=next_params,
+            headers={"User-Agent": USER_AGENT},
+            timeout=(3.0, 8.0),
+            max_wall=min(10.0, remaining),
+        )
         payload = resp.json()
         for item in payload.get("data", []):
             ts = datetime.fromisoformat(item["time"].replace("Z", "+00:00")).astimezone(timezone.utc)

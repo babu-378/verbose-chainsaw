@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import datetime, timezone
 
 import numpy as np
@@ -11,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.http_client import get_capped
 from backend.app.db.models import IngestionRun, OnchainSnapshot
 
 logger = logging.getLogger(__name__)
@@ -18,29 +18,11 @@ USER_AGENT = "cryptointel-research-pipeline/1.0"
 
 
 def _get_capped(url: str, timeout: tuple[float, float] = (3, 5), max_wall: float = 4.5) -> requests.Response:
-    """GET in a daemon thread with (connect, read) timeout and wall-clock cap across DNS IPs."""
-    result: dict = {}
-    done = threading.Event()
-
-    def _worker() -> None:
-        try:
-            resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
-            resp.raise_for_status()
-            result["resp"] = resp
-        except Exception as exc:
-            result["err"] = exc
-        finally:
-            done.set()
-
-    threading.Thread(target=_worker, daemon=True).start()
-    if not done.wait(max_wall):
-        raise TimeoutError(f"Request to {url} exceeded {max_wall}s wall-clock cap")
-    if "err" in result:
-        raise result["err"]
-    return result["resp"]
+    """GET in a bounded daemon thread with (connect, read) timeout and wall-clock cap."""
+    return get_capped(url, headers={"User-Agent": USER_AGENT}, timeout=timeout, max_wall=max_wall)
 
 
-def _fetch_from_esplora(recent_url: str, stats_url: str, source_name: str) -> dict:
+def _fetch_from_esplora(recent_url: str, stats_url: str, source_name: str) -> tuple[dict, list[dict]]:
     tx_resp = _get_capped(recent_url, timeout=(3, 5), max_wall=4.5)
     txs = tx_resp.json()
 
@@ -50,7 +32,7 @@ def _fetch_from_esplora(recent_url: str, stats_url: str, source_name: str) -> di
     fee_rates = [float(t["fee"]) / max(float(t["vsize"]), 1.0) for t in txs if "fee" in t and "vsize" in t]
     total_btc = sum(float(t.get("value", 0)) for t in txs) / 1e8
 
-    return {
+    snap = {
         "source": source_name,
         "timestamp": datetime.now(timezone.utc),
         "mempool_tx_count": int(stats.get("count", len(txs))),
@@ -60,23 +42,35 @@ def _fetch_from_esplora(recent_url: str, stats_url: str, source_name: str) -> di
         "total_value_btc": float(total_btc),
         "sample_size": len(txs),
     }
+    return snap, txs
 
 
-def fetch_mempool_snapshot() -> tuple[dict, str | None]:
-    """Fetch recent mempool snapshot from Mempool.space, falling back to Blockstream Esplora."""
+def fetch_mempool_snapshot_with_txs() -> tuple[dict, list[dict], str | None]:
+    """Fetch snapshot and raw recent transactions from Mempool.space or Blockstream fallback."""
     cfg = get_settings()
     try:
-        return _fetch_from_esplora(cfg.mempool_recent_url, cfg.mempool_stats_url, "mempool_space"), None
+        snap, txs = _fetch_from_esplora(cfg.mempool_recent_url, cfg.mempool_stats_url, "mempool_space")
+        return snap, txs, None
     except Exception as mempool_exc:
         logger.warning("Mempool.space fetch failed (%s), falling back to Blockstream Esplora", mempool_exc)
         try:
-            snap = _fetch_from_esplora(cfg.blockstream_recent_url, cfg.blockstream_stats_url, "blockstream_esplora")
-            return snap, f"mempool_space failed ({type(mempool_exc).__name__}); used blockstream_esplora"
+            snap, txs = _fetch_from_esplora(cfg.blockstream_recent_url, cfg.blockstream_stats_url, "blockstream_esplora")
+            return snap, txs, f"mempool_space failed ({type(mempool_exc).__name__}); used blockstream_esplora"
         except Exception as bs_exc:
             raise RuntimeError(f"mempool_space ({type(mempool_exc).__name__}); blockstream_esplora ({type(bs_exc).__name__})") from bs_exc
 
 
-def ingest_onchain_snapshot(db: Session, snapshot: dict | None = None) -> IngestionRun:
+def fetch_mempool_snapshot() -> tuple[dict, str | None]:
+    """Fetch recent mempool snapshot from Mempool.space, falling back to Blockstream Esplora."""
+    snap, _, note = fetch_mempool_snapshot_with_txs()
+    return snap, note
+
+
+def ingest_onchain_snapshot(
+    db: Session,
+    snapshot: dict | None = None,
+    txs_out: list[dict] | None = None,
+) -> IngestionRun:
     """Persist an aggregate on-chain mempool snapshot with lineage tracking."""
     run = IngestionRun(pipeline_name="onchain", source="mempool_space", status="running")
     db.add(run)
@@ -86,6 +80,9 @@ def ingest_onchain_snapshot(db: Session, snapshot: dict | None = None) -> Ingest
         fallback_note = None
         if snapshot is not None:
             data = snapshot
+        elif fetch_mempool_snapshot.__module__ == __name__ and txs_out is not None:
+            data, fetched_txs, fallback_note = fetch_mempool_snapshot_with_txs()
+            txs_out.extend(fetched_txs)
         else:
             data, fallback_note = fetch_mempool_snapshot()
         run.source = data.get("source", run.source)

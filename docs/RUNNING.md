@@ -19,13 +19,55 @@ Run database migrations:
 ## 2. FastAPI Backend
 
 ```powershell
-.\.venv\Scripts\uvicorn.exe backend.app.main:app --host 127.0.0.1 --port 8000 --reload
+.\.venv\Scripts\uvicorn.exe backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 - API base: `http://127.0.0.1:8000`
+- API health: `http://127.0.0.1:8000/v1/health`
+- Android emulator host address: `http://10.0.2.2:8000`
 - Swagger UI: `http://127.0.0.1:8000/docs`
 
-## 3. Celery Worker & Beat (Windows)
+Binding to `0.0.0.0` lets an Android emulator or a phone on the same LAN reach
+the host. For a physical phone, use the computer's LAN IPv4 address and allow
+private-network inbound TCP port 8000 in Windows Firewall.
+
+## 3. Mobile App (`mobile/`)
+
+Run these commands from the repository root in another terminal. The Android
+emulator uses `10.0.2.2` by default:
+
+```powershell
+cd mobile
+flutter pub get
+flutter run
+```
+
+For a physical Android device, replace `192.168.1.20` with the computer's LAN
+IPv4 address (phone and computer must be on the same network):
+
+```powershell
+flutter run --dart-define=API=http://192.168.1.20:8000
+```
+
+If multiple Android devices are connected, select one with
+`flutter run -d DEVICE_ID` (get IDs from `flutter devices`).
+
+The Android HTTP exception is debug-only. Use an HTTPS `API` URL for release
+builds. To run on web, use the localhost URL and port 5000 (allowed by the
+development CORS configuration):
+
+```powershell
+flutter run -d chrome --web-port 5000 --dart-define=API=http://127.0.0.1:8000
+```
+
+Run mobile tests and build a debug APK from `mobile/`:
+
+```powershell
+flutter test
+flutter build apk --debug
+```
+
+## 4. Celery Worker & Beat (Windows)
 
 Celery's default `prefork` pool does not work on Windows. Run the worker and Beat scheduler as **two separate commands** from the repo root using `--pool=solo` (or `--pool=threads`):
 
@@ -50,13 +92,13 @@ Celery's default `prefork` pool does not work on Windows. Run the worker and Bea
 - Press `Ctrl+C` in the Beat terminal, Worker terminal, and Uvicorn terminal.
 - Stop Docker services when finished: `docker stop cryptointel-postgres cryptointel-redis`.
 
-## 4. Provisioning an Admin User
+## 5. Provisioning an Admin User
 
 ```powershell
 .\.venv\Scripts\python.exe -m backend.app.scripts.create_admin --email admin@example.com
 ```
 
-## 5. Tests
+## 6. Tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest backend/tests -v

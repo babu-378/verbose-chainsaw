@@ -23,13 +23,21 @@ def utc_dt(dt: datetime) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
+def infer_market_symbol(source_label: str, default_symbol: str = "BTC-USDT") -> str:
+    """Infer market pair symbol from a provider URL or source identifier."""
+    low = (source_label or "").lower()
+    if "coinbase" in low or "btc-usd" in low and "btc-usdt" not in low:
+        return "BTC-USD"
+    return default_symbol
+
+
 def load_primary_market_series(
     db: Session,
     min_rows: int = 15,
-) -> tuple[list[list[float]], str, str, str, str, bool]:
+) -> tuple[list[list[float]], str, str, str, str, bool, str]:
     """Load primary BTC-USDT daily series from PostgreSQL with live fallback.
 
-    Returns (rows, updated_iso, source_label, candle_timestamp_iso, data_source, stale).
+    Returns (rows, updated_iso, source_label, candle_timestamp_iso, data_source, stale, symbol).
     Each row is [epoch_sec, low, high, open, close, volume].
     """
     cfg = get_settings()
@@ -37,6 +45,7 @@ def load_primary_market_series(
     stale_rows: list[list[float]] | None = None
     stale_candle_ts: str | None = None
     stale_source = "postgresql:market_candles (binance_public)"
+    stale_symbol = cfg.primary_symbol
 
     try:
         db_candles = db.scalars(
@@ -69,13 +78,15 @@ def load_primary_market_series(
             newest_ts = utc_dt(db_candles[-1].timestamp)
             candle_ts = (newest_ts + timedelta(seconds=86399)).isoformat()
             src_name = db_candles[-1].source
+            actual_symbol = db_candles[-1].symbol
             stale_source = f"postgresql:market_candles ({src_name})"
+            stale_symbol = actual_symbol
             if latest_feat_ts is not None and utc_dt(latest_feat_ts) < newest_ts:
                 logger.info("MarketFeature (%s) lags MarketCandle (%s)", latest_feat_ts, newest_ts)
 
             is_fresh = (now_utc - newest_ts) <= timedelta(days=cfg.market_stale_max_days)
             if is_fresh:
-                return rows, now_utc.isoformat(), stale_source, candle_ts, "db", False
+                return rows, now_utc.isoformat(), stale_source, candle_ts, "db", False, actual_symbol
 
             stale_rows = rows
             stale_candle_ts = candle_ts
@@ -85,11 +96,12 @@ def load_primary_market_series(
 
     try:
         live_rows, stamp, src_url, candle_ts = data.fetch_market_with_fallback()
-        return live_rows, stamp, src_url, candle_ts, "live", False
+        live_symbol = infer_market_symbol(src_url, default_symbol=cfg.primary_symbol)
+        return live_rows, stamp, src_url, candle_ts, "live", False, live_symbol
     except Exception as live_exc:
         if stale_rows is not None and stale_candle_ts is not None:
             logger.warning("Live market fetch failed (%s); serving stale DB candles", live_exc)
-            return stale_rows, now_utc.isoformat(), stale_source, stale_candle_ts, "db", True
+            return stale_rows, now_utc.isoformat(), stale_source, stale_candle_ts, "db", True, stale_symbol
         raise
 
 

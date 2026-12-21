@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.app.core.audit import record_audit_log
 from backend.app.core.config import get_settings
 from backend.app.core.security import (
+    DUMMY_PASSWORD_HASH,
     create_access_token,
     get_current_user,
     hash_password,
@@ -67,7 +68,14 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 @router.post("/login")
 def login(payload: AuthCredentials, db: Session = Depends(get_db)):
     user = db.scalars(select(User).where(User.email == payload.email)).first()
-    if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+    if user is None:
+        verify_password(payload.password, DUMMY_PASSWORD_HASH)
+        is_valid = False
+    else:
+        pw_ok = verify_password(payload.password, user.password_hash)
+        is_valid = pw_ok and user.is_active
+
+    if not is_valid:
         record_audit_log(
             db,
             event_type="auth.login_failed",

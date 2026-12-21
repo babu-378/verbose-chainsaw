@@ -1,58 +1,185 @@
-"""Public data sources. Failures raise, so nothing is ever fabricated."""
+"""Public data sources. Failures raise or return explicit unavailable status, so nothing is ever fabricated."""
 from datetime import datetime, timezone
+import copy
 from pathlib import Path
 import logging
 import sys
-import threading
 import time
 import xml.etree.ElementTree as ET
-import requests
+from backend.app.core.http_client import get_capped
 
 logger = logging.getLogger(__name__)
 
-SOURCES = {"market": "https://data-api.binance.vision/api/v3/klines",
-           "market_fallback": "https://api.exchange.coinbase.com/products/BTC-USD/candles",
-           "news": "https://www.coindesk.com/arc/outboundfeeds/rss/",
-           "chain": "https://mempool.space/api/mempool/recent",
-           "chain_fallback": "https://blockstream.info/api/mempool/recent"}
+SOURCES = {
+    "market": "https://data-api.binance.vision/api/v3/klines",
+    "market_fallback": "https://api.exchange.coinbase.com/products/BTC-USD/candles",
+    "ticker": "https://data-api.binance.vision/api/v3/ticker/24hr",
+    "ticker_fallback": "https://api.exchange.coinbase.com/products/BTC-USD/stats",
+    "ticker_eth": "https://data-api.binance.vision/api/v3/ticker/24hr",
+    "ticker_eth_fallback": "https://api.exchange.coinbase.com/products/ETH-USD/stats",
+    "fng": "https://api.alternative.me/fng/",
+    "news": "https://www.coindesk.com/arc/outboundfeeds/rss/",
+    "chain": "https://mempool.space/api/mempool/recent",
+    "chain_fallback": "https://blockstream.info/api/mempool/recent",
+}
+
 _cache = {}
 _market_cache = None  # (fetched_ts, rows, stamp, source_url, candle_ts)
+_hourly_market_cache = None  # (fetched_ts, rows, stamp, source_url, candle_ts)
+_ticker_cache = None  # (fetched_ts, ticker_data, stamp, source_url, is_stale)
+_fng_cache = None  # (fetched_ts, fng_data, stamp, is_stale)
 _chain_cache = None  # (fetched_ts, txs, stamp, source_url)
 _HEADERS = {"User-Agent": "cryptointel-student-project"}
 
 
 def _get_capped(url, timeout=(3, 5), max_wall=4.5, **params):
-    """Run requests.get in a daemon thread with (connect, read) timeout and wall-clock cap."""
-    result = {}
-    done = threading.Event()
-
-    def _worker():
-        try:
-            r = requests.get(url, params=params or None, timeout=timeout, headers=_HEADERS)
-            r.raise_for_status()
-            result["resp"] = r
-        except Exception as exc:
-            result["err"] = exc
-        finally:
-            done.set()
-
-    threading.Thread(target=_worker, daemon=True).start()
-    if not done.wait(max_wall):
-        raise TimeoutError(f"Request to {url} exceeded {max_wall}s wall-clock cap")
-    if "err" in result:
-        raise result["err"]
-    return result["resp"]
+    """Run requests.get in a bounded daemon thread with (connect, read) timeout and wall-clock cap."""
+    return get_capped(url, params=params or None, headers=_HEADERS, timeout=timeout, max_wall=max_wall)
 
 
 def fetch(name, ttl, **params):
     hit = _cache.get(name)
     if hit and time.time() - hit[0] < ttl:
         return hit[1], hit[2]
-    r = requests.get(SOURCES[name], params=params, timeout=(3, 10), headers=_HEADERS)
-    r.raise_for_status()
+    r = _get_capped(SOURCES[name], timeout=(3, 5), max_wall=5.0, **params)
     stamp = datetime.now(timezone.utc).isoformat()
     _cache[name] = (time.time(), r, stamp)
     return r, stamp
+
+
+def fetch_live_ticker(ttl=30):
+    """Fetch live 24h ticker for BTC and ETH. Primary: Binance; Fallback: Coinbase. Never mixed."""
+    global _ticker_cache
+    if _ticker_cache and time.time() - _ticker_cache[0] < ttl:
+        _, data, stamp, src, stale = _ticker_cache
+        return copy.deepcopy(data), stamp, src, stale
+
+    stamp = datetime.now(timezone.utc).isoformat()
+    # Try primary: Binance
+    try:
+        r_btc = _get_capped(SOURCES["ticker"], symbol="BTCUSDT", timeout=(3, 5), max_wall=4.5).json()
+        btc_price = float(r_btc["lastPrice"])
+        btc_change = float(r_btc["priceChangePercent"]) / 100.0
+        btc_high = float(r_btc["highPrice"])
+        btc_low = float(r_btc["lowPrice"])
+        btc_volume = float(r_btc["volume"])
+
+        eth_price, eth_change = None, None
+        try:
+            r_eth = _get_capped(SOURCES["ticker"], symbol="ETHUSDT", timeout=(3, 3), max_wall=3.0).json()
+            eth_price = float(r_eth["lastPrice"])
+            eth_change = float(r_eth["priceChangePercent"]) / 100.0
+        except Exception:
+            pass
+
+        res = {
+            "source": SOURCES["ticker"],
+            "symbol": "BTC-USDT",
+            "btc": {
+                "price": btc_price,
+                "change_24h": btc_change,
+                "high_24h": btc_high,
+                "low_24h": btc_low,
+                "volume_24h": btc_volume,
+            },
+            "eth": {
+                "price": eth_price,
+                "change_24h": eth_change,
+            },
+        }
+        _ticker_cache = (time.time(), res, stamp, SOURCES["ticker"], False)
+        return copy.deepcopy(res), stamp, SOURCES["ticker"], False
+    except Exception as exc:
+        logger.warning("Primary Binance ticker failed (%s), trying Coinbase fallback", exc)
+
+    # Try fallback: Coinbase (never mixed)
+    try:
+        r_btc = _get_capped(SOURCES["ticker_fallback"], timeout=(3, 5), max_wall=4.5).json()
+        btc_open = float(r_btc["open"])
+        btc_last = float(r_btc["last"])
+        btc_high = float(r_btc["high"])
+        btc_low = float(r_btc["low"])
+        btc_volume = float(r_btc["volume"])
+        btc_change = (btc_last - btc_open) / (btc_open + 1e-9)
+
+        eth_price, eth_change = None, None
+        try:
+            r_eth = _get_capped(SOURCES["ticker_eth_fallback"], timeout=(3, 3), max_wall=3.0).json()
+            eth_open = float(r_eth["open"])
+            eth_last = float(r_eth["last"])
+            eth_change = (eth_last - eth_open) / (eth_open + 1e-9)
+            eth_price = eth_last
+        except Exception:
+            pass
+
+        res = {
+            "source": SOURCES["ticker_fallback"],
+            "symbol": "BTC-USD",
+            "btc": {
+                "price": btc_last,
+                "change_24h": btc_change,
+                "high_24h": btc_high,
+                "low_24h": btc_low,
+                "volume_24h": btc_volume,
+            },
+            "eth": {
+                "price": eth_price,
+                "change_24h": eth_change,
+            },
+        }
+        _ticker_cache = (time.time(), res, stamp, SOURCES["ticker_fallback"], False)
+        return copy.deepcopy(res), stamp, SOURCES["ticker_fallback"], False
+    except Exception as exc:
+        logger.warning("Fallback Coinbase ticker failed (%s)", exc)
+
+    if _ticker_cache is not None:
+        _, data, stamp, src, _ = _ticker_cache
+        return copy.deepcopy(data), stamp, src, True
+
+    raise RuntimeError("All live ticker sources unavailable")
+
+
+def fetch_fear_and_greed(ttl=3600):
+    """Fetch Fear and Greed Index from alternative.me. If unavailable, returns timestamped stale cache copy."""
+    global _fng_cache
+    if _fng_cache and time.time() - _fng_cache[0] < ttl:
+        _, data, stamp, stale = _fng_cache
+        return copy.deepcopy(data), stamp, stale
+
+    stamp = datetime.now(timezone.utc).isoformat()
+    try:
+        r = _get_capped(SOURCES["fng"], timeout=(3, 5), max_wall=4.5).json()
+        item = r["data"][0]
+        val = int(item["value"])
+        label = item["value_classification"]
+        data = {
+            "value": val,
+            "label": label,
+            "timestamp": stamp,
+            "source": SOURCES["fng"],
+            "unavailable": False,
+        }
+        _fng_cache = (time.time(), data, stamp, False)
+        return copy.deepcopy(data), stamp, False
+    except Exception as exc:
+        logger.warning("Fear and Greed API failed (%s)", exc)
+
+    if _fng_cache is not None:
+        _, data, stamp, _ = _fng_cache
+        data_copy = copy.deepcopy(data)
+        data_copy["unavailable"] = True
+        data_copy["stale_reason"] = "API unreachable; returning timestamped stale cache"
+        return data_copy, stamp, True
+
+    unavailable_data = {
+        "value": None,
+        "label": "Unavailable",
+        "timestamp": stamp,
+        "source": SOURCES["fng"],
+        "unavailable": True,
+        "error": "Fear and Greed Index source unavailable",
+    }
+    return unavailable_data, stamp, True
 
 
 def _last_db_onchain_snapshot():
@@ -69,7 +196,11 @@ def _last_db_onchain_snapshot():
             row = db.scalars(select(OnchainSnapshot).order_by(OnchainSnapshot.timestamp.desc()).limit(1)).first()
             if row is None:
                 return None
-            ts = row.timestamp.astimezone(timezone.utc).isoformat() if row.timestamp.tzinfo else row.timestamp.replace(tzinfo=timezone.utc).isoformat()
+            ts = (
+                row.timestamp.astimezone(timezone.utc).isoformat()
+                if row.timestamp.tzinfo
+                else row.timestamp.replace(tzinfo=timezone.utc).isoformat()
+            )
             return {
                 "source": row.source,
                 "timestamp": ts,
@@ -114,26 +245,24 @@ def fetch_chain_with_fallback(ttl=60):
     raise RuntimeError("All on-chain sources and fallbacks unavailable")
 
 
-def _parse_binance_klines(klines, today_sec):
-    """Normalize Binance klines [open_ms, o, h, l, c, v, ...] to [ts, low, high, open, close, vol]."""
+def _parse_binance_klines(klines, cutoff_sec):
     rows = []
     for k in klines:
         ts = int(k[0]) // 1000
-        if ts < today_sec:
+        if ts < cutoff_sec:
             rows.append([ts, float(k[3]), float(k[2]), float(k[1]), float(k[4]), float(k[5])])
     return sorted(rows, key=lambda r: r[0])
 
 
-def fetch_market_with_fallback(ttl=300):
-    """Fetch closed daily BTC candles from Binance public (primary), falling back to Coinbase (never mixed)."""
+def fetch_market_with_fallback(ttl=300, limit=1000):
     global _market_cache
-    if _market_cache and time.time() - _market_cache[0] < ttl:
+    if _market_cache and time.time() - _market_cache[0] < ttl and len(_market_cache[1]) >= min(limit, 300):
         _, rows, stamp, src, candle_ts = _market_cache
         return rows, stamp, src, candle_ts
 
     today = int(time.time() // 86400 * 86400)
     try:
-        r = _get_capped(SOURCES["market"], timeout=(3, 10), max_wall=8.0, symbol="BTCUSDT", interval="1d", limit=365)
+        r = _get_capped(SOURCES["market"], timeout=(3, 10), max_wall=8.0, symbol="BTCUSDT", interval="1d", limit=limit)
         rows = _parse_binance_klines(r.json(), today)
         src = SOURCES["market"]
     except Exception as exc:
@@ -150,18 +279,34 @@ def fetch_market_with_fallback(ttl=300):
     return rows, stamp, src, candle_ts
 
 
-def candles():
-    rows, stamp, _, _ = fetch_market_with_fallback()
-    return rows, stamp
+def fetch_hourly_market_with_fallback(ttl=300, limit=500):
+    global _hourly_market_cache
+    if _hourly_market_cache and time.time() - _hourly_market_cache[0] < ttl:
+        _, rows, stamp, src, candle_ts = _hourly_market_cache
+        return rows, stamp, src, candle_ts
+
+    this_hour = int(time.time() // 3600 * 3600)
+    try:
+        r = _get_capped(SOURCES["market"], timeout=(3, 10), max_wall=8.0, symbol="BTCUSDT", interval="1h", limit=limit)
+        rows = _parse_binance_klines(r.json(), this_hour)
+        src = f"{SOURCES['market']}?interval=1h"
+    except Exception as exc:
+        logger.warning("Primary 1h market fetch failed (%s), falling back to Coinbase 1h", exc)
+        r = _get_capped(SOURCES["market_fallback"], timeout=(3, 10), max_wall=8.0, granularity=3600)
+        rows = sorted([c for c in r.json() if c[0] < this_hour], key=lambda c: c[0])
+        src = f"{SOURCES['market_fallback']}?granularity=3600"
+
+    if not rows:
+        raise RuntimeError("No closed 1h market candles returned")
+    stamp = datetime.now(timezone.utc).isoformat()
+    candle_ts = datetime.fromtimestamp(rows[-1][0] + 3599, tz=timezone.utc).isoformat()
+    _hourly_market_cache = (time.time(), rows, stamp, src, candle_ts)
+    return rows, stamp, src, candle_ts
 
 
 def headlines():
     r, stamp = fetch("news", 900)
-    return [{"title": i.findtext("title"), "url": i.findtext("link"),
-             "published": i.findtext("pubDate")}
-            for i in ET.fromstring(r.content).iter("item")][:25], stamp
-
-
-def transactions():
-    txs, stamp, _, _, _ = fetch_chain_with_fallback()
-    return txs, stamp
+    return [
+        {"title": i.findtext("title"), "url": i.findtext("link"), "published": i.findtext("pubDate")}
+        for i in ET.fromstring(r.content).iter("item")
+    ][:25], stamp

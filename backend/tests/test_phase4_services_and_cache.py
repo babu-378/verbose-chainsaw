@@ -267,3 +267,63 @@ def test_redis_cache_hit_miss_and_redis_down_degradation(db_session, monkeypatch
         assert resp.json()["data_source"] == "db"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_concurrent_insert_on_conflict_prevents_duplicates(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.app.services.forecast_service import _persist_prediction
+    from backend.app.workers.tasks import execute_anomaly_detection
+
+    db_file = tmp_path / "concurrent_test.db"
+    eng = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False, "timeout": 30})
+    Base.metadata.create_all(bind=eng)
+    Session = sessionmaker(bind=eng)
+
+    candle_open = datetime(2026, 12, 17, tzinfo=timezone.utc)
+    res_dict = {
+        "model": "ridge-v1",
+        "predicted": 45000.0,
+        "low": 44000.0,
+        "high": 46000.0,
+        "mae": 0.02,
+        "naive_mae": 0.019,
+        "beats_naive": False,
+        "directional_accuracy": 0.45,
+        "test_days": 90,
+        "factors": [],
+    }
+    txs = [{"txid": f"conc_tx_{i}", "value": 1000 * (i + 1), "fee": 500 + i * 20, "vsize": 200} for i in range(10)]
+
+    def _worker(_idx: int):
+        with Session() as s:
+            _persist_prediction(s, "BTC-USDT", 1, candle_open, candle_open.isoformat(), res_dict, "Moderate")
+            execute_anomaly_detection(s, txs=txs, source_label="blockstream_esplora")
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(_worker, range(6)))
+
+    with Session() as s:
+        assert s.query(PredictionRecord).count() == 1
+        assert s.query(AnomalyAlert).count() == 8
+
+
+def test_coinbase_fallback_forecast_tracks_btc_usd_symbol(db_session, monkeypatch):
+    now = datetime.now(timezone.utc)
+    base = int((now - timedelta(days=130)).timestamp())
+    cb_rows = [[base + i * 86400, 39000.0, 41000.0, 39500.0, 40000.0 + i * 10, 500.0 + i] for i in range(130)]
+    monkeypatch.setattr(
+        market_data,
+        "fetch_market_with_fallback",
+        lambda *a, **kw: (
+            cb_rows,
+            now.isoformat(),
+            market_data.SOURCES["market_fallback"],
+            now.isoformat(),
+        ),
+    )
+
+    fc = get_forecast(db_session, days=1, cache=RedisCache(client=MemoryRedisClient()))
+    assert fc["data_source"] == "live"
+    assert fc["symbol"] == "BTC-USD"
+    rec = db_session.query(PredictionRecord).one()
+    assert rec.symbol == "BTC-USD"

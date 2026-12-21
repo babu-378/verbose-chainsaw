@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 from pwdlib import PasswordHash
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings, get_settings
@@ -17,6 +19,8 @@ from backend.app.db.session import get_db
 _password_hash = PasswordHash.recommended()
 _bearer_scheme = HTTPBearer(auto_error=False)
 _PLACEHOLDER_PREFIXES = ("change_me", "replace_with", "changeme", "secret")
+DUMMY_PASSWORD_HASH = _password_hash.hash("cryptointel-dummy-timing-guard")
+logger = logging.getLogger(__name__)
 
 
 def hash_password(password: str) -> str:
@@ -33,16 +37,22 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
 
 
 def validate_jwt_secret(settings: Settings | None = None) -> None:
-    """Refuse non-development startup when JWT_SECRET_KEY is weak or a placeholder."""
+    """Require a strong JWT_SECRET_KEY outside development; warn loudly if weak in development."""
     cfg = settings or get_settings()
-    if cfg.environment.strip().lower() == "development":
-        return
     key = (cfg.jwt_secret_key or "").strip()
     lower = key.lower()
-    if len(key) < 32 or any(lower.startswith(p) for p in _PLACEHOLDER_PREFIXES):
-        raise RuntimeError(
-            "Invalid JWT_SECRET_KEY for non-development environment: "
-            "must be at least 32 characters and not a placeholder."
+    is_weak = len(key) < 32 or any(lower.startswith(p) for p in _PLACEHOLDER_PREFIXES)
+    if cfg.environment.strip().lower() != "development":
+        if is_weak:
+            raise RuntimeError(
+                "Invalid JWT_SECRET_KEY for non-development environment: "
+                "must be at least 32 characters and not a placeholder."
+            )
+        return
+    if is_weak:
+        logger.warning(
+            "SECURITY WARNING: Default or weak JWT_SECRET_KEY is active in development! "
+            "Set a strong (>=32 char) random JWT_SECRET_KEY in .env."
         )
 
 
@@ -113,7 +123,13 @@ def get_current_user(
     except Exception:
         raise auth_err
 
-    user = db.get(User, user_id)
+    try:
+        user = db.get(User, user_id)
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication database unavailable",
+        ) from exc
     if user is None or not user.is_active:
         raise auth_err
     return user
