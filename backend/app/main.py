@@ -106,6 +106,7 @@ async def refresh(app: FastAPI, url: str) -> None:
 
 
 async def refresh_loop(app: FastAPI) -> None:
+    await asyncio.sleep(1)
     while True:
         for url in SAVED_PATHS:
             try:
