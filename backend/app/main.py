@@ -35,7 +35,7 @@ def _load_saved_from_db() -> None:
     try:
         Base.metadata.create_all(bind=engine)
         with SessionLocal() as db:
-            rows = db.scalars(db.query(PrecomputedPayload)).all()
+            rows = db.query(PrecomputedPayload).all()
             for r in rows:
                 if r.cache_key and r.payload:
                     SAVED[r.cache_key] = json.dumps(r.payload).encode("utf-8")
@@ -62,7 +62,7 @@ def _save_to_db(url: str, body: bytes) -> None:
                 )
             else:
                 stmt = pg_insert(PrecomputedPayload).values(**values).on_conflict_do_update(
-                    constraint="precomputed_payloads_cache_key_key",
+                    index_elements=["cache_key"],
                     set_={"payload": parsed, "updated_at": values["updated_at"]}
                 )
             db.execute(stmt)
