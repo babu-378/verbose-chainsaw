@@ -1,0 +1,34 @@
+{
+  "source": "https://data-api.binance.vision/api/v3/klines",
+  "symbol": "BTC-USDT",
+  "ticker_source": "https://data-api.binance.vision/api/v3/ticker/24hr",
+  "data_source": "live",
+  "stale": false,
+  "updated": "2026-12-21T06:14:02.245202+00:00",
+  "candle_timestamp": "2026-12-20T23:59:59+00:00",
+  "market_direction": "Bearish",
+  "market_score": -1.1,
+  "indicator_type": "rule-based",
+  "btc_trend_7d": "Bearish",
+  "eth_change_24h": -0.025249999999999998,
+  "volatility_regime": "High",
+  "volatility_annualised": 0.6101686603556288,
+  "volume_change_24h_pct": -0.12367124353829248,
+  "fear_and_greed": {
+    "value": 14,
+    "label": "Extreme Fear",
+    "timestamp": "2026-12-21T06:14:28.582241+00:00",
+    "source": "https://api.alternative.me/fng/",
+    "unavailable": false
+  },
+  "short_term_outlook": "Negative momentum with technical resistance below 20-day MA",
+  "long_term_outlook": "Macro trend under pressure across multi-week timeframes",
+  "evidence": [
+    "BTC 7-day price return is -2.43%",
+    "Fear & Greed Index score is 14/100 (Extreme Fear)",
+    "Market volatility regime is High (61.0% annualised)",
+    "24h Bitcoin volume change: -12.4% vs previous period",
+    "Ethereum 24h price movement: -2.52%"
+  ],
+  "disclaimer": "Market predictions are rule-based indicators and algorithmic estimates, not guaranteed outcomes."
+}

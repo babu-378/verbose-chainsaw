@@ -1,0 +1,15 @@
+{
+  "source": "https://data-api.binance.vision/api/v3/ticker/24hr",
+  "symbol": "BTC-USDT",
+  "btc": {
+    "price": 45712.61,
+    "change_24h": -0.01998,
+    "high_24h": 47442.16,
+    "low_24h": 45391.25,
+    "volume_24h": 16326.17958
+  },
+  "eth": {
+    "price": 1512.27,
+    "change_24h": -0.02576
+  }
+}

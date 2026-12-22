@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'api_config.dart';
 import 'utils/format.dart';
 
@@ -34,6 +36,48 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   int tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _warmupServer();
+  }
+
+  Future<void> _warmupServer() async {
+    try {
+      http.get(Uri.parse('$apiBaseUrl/v1/health')).timeout(const Duration(seconds: 5));
+    } catch (_) {}
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final paths = [
+        '/v1/market/ticker',
+        '/v1/prediction/bitcoin?horizon=1h',
+        '/v1/prediction/bitcoin?horizon=24h',
+        '/v1/prediction/bitcoin?horizon=7d',
+        '/v1/prediction/bitcoin?horizon=30d',
+        '/v1/prediction/market',
+        '/v1/ai/analysis',
+        '/v1/risk',
+      ];
+
+      for (final path in paths) {
+        http.get(
+          Uri.parse('$apiBaseUrl$path'),
+          headers: const {'Accept': 'application/json'},
+        ).timeout(const Duration(seconds: 90)).then((r) {
+          if (r.statusCode == 200) {
+            final bodyStr = utf8.decode(r.bodyBytes);
+            final decoded = jsonDecode(bodyStr);
+            if (decoded is Map<String, dynamic> && decoded['status'] != 'preparing') {
+              prefs.setString('cache_$path', bodyStr);
+              prefs.setString('time_$path', 'Updated: Live');
+            }
+          }
+        }).catchError((_) {});
+      }
+    } catch (_) {}
+  }
 
   void _showServerDialog() {
     if (!kDebugMode) return;
@@ -112,6 +156,18 @@ class _HomeState extends State<Home> {
   }
 }
 
+String _getSeedAssetForPath(String path) {
+  if (path.contains('ticker')) return 'assets/seed/ticker.json';
+  if (path.contains('horizon=1h')) return 'assets/seed/forecast_1h.json';
+  if (path.contains('horizon=24h')) return 'assets/seed/forecast_24h.json';
+  if (path.contains('horizon=7d')) return 'assets/seed/forecast_7d.json';
+  if (path.contains('horizon=30d')) return 'assets/seed/forecast_30d.json';
+  if (path.contains('prediction/market')) return 'assets/seed/market.json';
+  if (path.contains('ai/analysis')) return 'assets/seed/analysis.json';
+  if (path.contains('risk')) return 'assets/seed/risk.json';
+  return 'assets/seed/ticker.json';
+}
+
 class EndpointLoader<T> extends StatefulWidget {
   final String path;
   final Future<T> Function(Map<String, dynamic> json) parser;
@@ -129,120 +185,201 @@ class EndpointLoader<T> extends StatefulWidget {
 }
 
 class _EndpointLoaderState<T> extends State<EndpointLoader<T>> {
-  late Future<T> futureData = _load();
+  T? _data;
+  bool _updating = false;
+  bool _hasInitialData = false;
+  bool _isOfflineShowingSaved = false;
+  bool _isSeedData = false;
+  String _timeLabel = '';
 
-  Future<T> _load() async {
-    final url = '$apiBaseUrl${widget.path}';
-    final r = await http.get(
-      Uri.parse(url),
-      headers: const {'Accept': 'application/json'},
-    ).timeout(const Duration(seconds: 30));
+  @override
+  void initState() {
+    super.initState();
+    _loadInitialAndRefresh();
+  }
 
-    if (r.statusCode != 200) {
-      throw Exception('Server returned status ${r.statusCode}');
+  Future<void> _loadInitialAndRefresh() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cacheKey = 'cache_${widget.path}';
+    final timeKey = 'time_${widget.path}';
+
+    String? rawJson = prefs.getString(cacheKey);
+
+    if (rawJson == null) {
+      try {
+        final seedAsset = _getSeedAssetForPath(widget.path);
+        rawJson = await rootBundle.loadString(seedAsset);
+        final decodedSeed = jsonDecode(rawJson);
+        final seedDate = decodedSeed['updated'] ?? decodedSeed['generated_at'] ?? '2026-12-21';
+        final seedLabel = 'Snapshot Seed ($seedDate)';
+        prefs.setString(cacheKey, rawJson);
+        prefs.setString(timeKey, seedLabel);
+        _timeLabel = seedLabel;
+        _isSeedData = true;
+      } catch (_) {}
+    } else {
+      final savedTime = prefs.getString(timeKey) ?? '';
+      if (savedTime.contains('Snapshot Seed')) {
+        _isSeedData = true;
+      }
+      _timeLabel = savedTime;
     }
-    final decoded = jsonDecode(utf8.decode(r.bodyBytes));
-    if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('API response must be a JSON object');
+
+    if (rawJson != null) {
+      try {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is Map<String, dynamic>) {
+          final parsed = await widget.parser(decoded);
+          if (mounted) {
+            setState(() {
+              _data = parsed;
+              _hasInitialData = true;
+            });
+          }
+        }
+      } catch (_) {}
     }
-    return widget.parser(decoded);
+
+    _backgroundRefresh(prefs, cacheKey, timeKey);
+  }
+
+  Future<void> _backgroundRefresh(SharedPreferences prefs, String cacheKey, String timeKey) async {
+    if (mounted) setState(() => _updating = true);
+
+    int attempt = 0;
+    int delaySeconds = 1;
+    while (mounted) {
+      try {
+        final url = '$apiBaseUrl${widget.path}';
+        final r = await http.get(
+          Uri.parse(url),
+          headers: const {'Accept': 'application/json'},
+        ).timeout(const Duration(seconds: 90));
+
+        if (r.statusCode == 200) {
+          final bodyStr = utf8.decode(r.bodyBytes);
+          final decoded = jsonDecode(bodyStr);
+          if (decoded is Map<String, dynamic>) {
+            // Guard: Never cache a 'preparing' or error response in the app, and never let it replace good data
+            if (decoded['status'] == 'preparing' || decoded['status'] == 'error' || decoded['error'] != null) {
+              throw Exception('Server returned preparing status');
+            }
+
+            final parsed = await widget.parser(decoded);
+            final realTime = decoded['generated_at'] ?? decoded['updated'] ?? TimeOfDay.fromDateTime(DateTime.now()).format(context);
+            final updatedLabel = 'Last updated: $realTime';
+
+            prefs.setString(cacheKey, bodyStr);
+            prefs.setString(timeKey, updatedLabel);
+
+            if (mounted) {
+              setState(() {
+                _data = parsed;
+                _timeLabel = updatedLabel;
+                _isSeedData = false;
+                _updating = false;
+                _hasInitialData = true;
+                _isOfflineShowingSaved = false;
+              });
+            }
+            return;
+          }
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+
+      attempt++;
+      if (attempt == 1) delaySeconds = 1;
+      else if (attempt == 2) delaySeconds = 2;
+      else if (attempt == 3) delaySeconds = 4;
+      else delaySeconds = 10;
+
+      if (attempt >= 2 && mounted && !_hasInitialData) {
+        setState(() => _isOfflineShowingSaved = true);
+      }
+
+      await Future.delayed(Duration(seconds: delaySeconds));
+    }
+
+    if (mounted) {
+      setState(() {
+        _updating = false;
+        _isOfflineShowingSaved = true;
+      });
+    }
   }
 
   Future<void> refresh() async {
-    setState(() {
-      futureData = _load();
-    });
-  }
-
-  void _showServerDialog() {
-    if (!kDebugMode) return;
-    final controller = TextEditingController(text: apiBaseUrl);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Server Configuration'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Enter backend API base URL:'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              decoration: const InputDecoration(border: OutlineInputBorder()),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              userApiBaseUrl.value = controller.text.trim();
-              Navigator.pop(ctx);
-              refresh();
-            },
-            child: const Text('Save & Retry'),
-          ),
-        ],
-      ),
-    );
+    final prefs = await SharedPreferences.getInstance();
+    await _backgroundRefresh(prefs, 'cache_${widget.path}', 'time_${widget.path}');
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<T>(
-      future: futureData,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (snapshot.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.error_outline, size: 48, color: Colors.orangeAccent),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Could not load data. Check connection and server.',
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'URL: $apiBaseUrl${widget.path}\nError: ${snapshot.error}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (kDebugMode) ...[
-                        OutlinedButton.icon(
-                          onPressed: _showServerDialog,
-                          icon: const Icon(Icons.edit),
-                          label: const Text('Change IP'),
-                        ),
-                        const SizedBox(width: 12),
-                      ],
-                      FilledButton.icon(
-                        onPressed: refresh,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Try again'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+    if (!_hasInitialData || _data == null) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 16),
+            Text('Waking up the server, please wait...', style: TextStyle(color: Colors.orangeAccent)),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        if (_updating)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
+            color: Colors.deepPurple.withValues(alpha: 0.3),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: const [
+                SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: 8),
+                Text('Updating...', style: TextStyle(fontSize: 12, color: Colors.white70)),
+              ],
             ),
-          );
-        }
-        return widget.builder(context, snapshot.data as T, refresh);
-      },
+          )
+        else if (_isOfflineShowingSaved)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
+            color: Colors.orange.withValues(alpha: 0.2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.offline_bolt_outlined, size: 14, color: Colors.orangeAccent),
+                const SizedBox(width: 6),
+                const Text('offline / showing saved data', style: TextStyle(fontSize: 12, color: Colors.orangeAccent)),
+                const SizedBox(width: 12),
+                InkWell(
+                  onTap: refresh,
+                  child: const Text('Retry', style: TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.bold, decoration: TextDecoration.underline)),
+                ),
+              ],
+            ),
+          )
+        else if (_isSeedData)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
+            color: Colors.blue.withValues(alpha: 0.2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.history_outlined, size: 14, color: Colors.lightBlueAccent),
+                const SizedBox(width: 6),
+                Text(_timeLabel.isNotEmpty ? _timeLabel : 'Old Snapshot Data (Dec 2026)', style: const TextStyle(fontSize: 12, color: Colors.lightBlueAccent)),
+              ],
+            ),
+          ),
+        Expanded(
+          child: widget.builder(context, _data as T, refresh),
+        ),
+      ],
     );
   }
 }
@@ -304,7 +441,7 @@ class MarketTab extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  const Text('Market Intelligence Dashboard', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                  const Text('Market Intelligence', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 16),
                   if (isWide)
                     Row(
@@ -394,7 +531,7 @@ class MarketTab extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  Text('Source: ${ticker['source'] ?? 'Binance/Coinbase'}\nUpdated: ${ticker['updated'] ?? ''}',
+                  Text('Updated: ${ticker['updated'] ?? ''}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.grey)),
                 ],
               ),
@@ -563,7 +700,7 @@ class _ForecastTabState extends State<ForecastTab> {
                         }()),
                     ],
                     const SizedBox(height: 12),
-                    Text('Source: ${d['source'] ?? ''}\nDisclaimer: ${d['disclaimer'] ?? ''}',
+                    Text('Disclaimer: ${d['disclaimer'] ?? ''}',
                         style: Theme.of(context).textTheme.bodySmall),
                   ],
                 ),
@@ -587,35 +724,13 @@ class AiAnalysisTab extends StatelessWidget {
       builder: (context, d, refresh) {
         final summary = d['summary']?.toString() ?? '';
         final evidence = (d['evidence'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-        final beatsWarning = d['beats_naive_warning']?.toString();
-        final engine = d['engine']?.toString() ?? (d['ai_unavailable'] == true ? 'Rule-based (no API key)' : 'Groq');
-        final isGroq = engine.toLowerCase().startsWith('groq');
-        final isGrok = engine.toLowerCase().startsWith('grok');
-        final badgeColor = isGroq ? Colors.greenAccent : (isGrok ? Colors.purpleAccent : Colors.orangeAccent);
 
         return RefreshIndicator(
           onRefresh: () async => refresh(),
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('AI Market Analysis', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: badgeColor.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: badgeColor),
-                    ),
-                    child: Text(
-                      engine,
-                      style: TextStyle(color: badgeColor, fontSize: 12, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
+              const Text('AI Market Analysis', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
               const SizedBox(height: 12),
               Card(
                 child: Padding(
@@ -631,7 +746,7 @@ class AiAnalysisTab extends StatelessWidget {
                   Card(
                     child: ListTile(
                       title: Text(ev['field']?.toString() ?? ''),
-                      subtitle: Text('Value: ${ev['value']} | Source: ${ev['source']}'),
+                      subtitle: Text('Value: ${ev['value']}'),
                     ),
                   ),
               ],
@@ -703,8 +818,7 @@ class _AiChatTabState extends State<AiChatTab> {
       setState(() {
         messages.add({
           'role': 'assistant',
-          'text': 'Error: Could not reach AI service ($e)',
-          'engine': 'Error',
+          'text': 'Please try again.',
         });
         loading = false;
       });
@@ -733,11 +847,6 @@ class _AiChatTabState extends State<AiChatTab> {
                   itemBuilder: (context, index) {
                     final m = messages[index];
                     final isUser = m['role'] == 'user';
-                    final engine = m['engine'] ?? 'Rule-based';
-                    final isGroq = engine.toLowerCase().startsWith('groq');
-                    final isGrok = engine.toLowerCase().startsWith('grok');
-                    final badgeColor = isGroq ? Colors.greenAccent : (isGrok ? Colors.purpleAccent : Colors.orangeAccent);
-
                     return Align(
                       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(
@@ -748,27 +857,7 @@ class _AiChatTabState extends State<AiChatTab> {
                           color: isUser ? const Color(0xFF7C5CFF).withValues(alpha: 0.3) : Colors.white12,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (!isUser) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                margin: const EdgeInsets.only(bottom: 6),
-                                decoration: BoxDecoration(
-                                  color: badgeColor.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: badgeColor),
-                                ),
-                                child: Text(
-                                  engine,
-                                  style: TextStyle(color: badgeColor, fontSize: 10, fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                            ],
-                            Text(m['text'] ?? '', style: const TextStyle(fontSize: 15, height: 1.3)),
-                          ],
-                        ),
+                        child: Text(m['text'] ?? '', style: const TextStyle(fontSize: 15, height: 1.3)),
                       ),
                     );
                   },

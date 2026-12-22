@@ -1,0 +1,290 @@
+{
+  "ai_unavailable": true,
+  "engine": "Groq (openai/gpt-oss-120b)",
+  "summary": "Market direction is currently Bearish with BTC trading at $45,722.73 (-2.00% 24h). Fear & Greed Index is 14 (Extreme Fear).",
+  "indicators": {
+    "ticker": {
+      "source": "https://data-api.binance.vision/api/v3/ticker/24hr",
+      "symbol": "BTC-USDT",
+      "btc": {
+        "price": 45722.73,
+        "change_24h": -0.02001,
+        "high_24h": 47442.16,
+        "low_24h": 45391.25,
+        "volume_24h": 16321.90889
+      },
+      "eth": {
+        "price": 1512.69,
+        "change_24h": -0.025249999999999998
+      }
+    },
+    "fear_and_greed": {
+      "value": 14,
+      "label": "Extreme Fear",
+      "timestamp": "2026-12-21T06:14:28.582241+00:00",
+      "source": "https://api.alternative.me/fng/",
+      "unavailable": false
+    },
+    "forecast_1h": {
+      "source": "https://data-api.binance.vision/api/v3/klines?interval=1h",
+      "symbol": "BTC-USDT",
+      "data_source": "live_hourly",
+      "stale": false,
+      "disclaimer": "Statistical baseline for educational purposes only, not financial advice.",
+      "current_price": 45712.61,
+      "horizon": "1h",
+      "predicted_change_pct": 0.0017436166582971988,
+      "horizon_hours": 1,
+      "horizon_label": "1h",
+      "time_label": "next hour",
+      "model": "xgb-v1",
+      "last_close": 45773.54,
+      "predicted": 45792.315268290244,
+      "low": 45511.240332712965,
+      "high": 46186.630779709696,
+      "mae": 0.00445133142016463,
+      "naive_mae": 0.004531858025336857,
+      "beats_naive": true,
+      "baseline_warning": null,
+      "directional_accuracy": 0.5222222222222223,
+      "test_days": 90,
+      "error_range_label": "80% error range",
+      "factors": [
+        {
+          "name": "24-hour volatility",
+          "effect": 0.00032496111816726625
+        },
+        {
+          "name": "6-hour return",
+          "effect": 0.00029601191636174917
+        },
+        {
+          "name": "1-hour return",
+          "effect": 0.0002491117629688233
+        },
+        {
+          "name": "Hourly volume change",
+          "effect": 0.0001528458669781685
+        },
+        {
+          "name": "Price vs 12-hour average",
+          "effect": -1.8344848285778426e-05
+        }
+      ],
+      "candle_timestamp": "2026-12-21T05:59:59+00:00",
+      "updated": "2026-12-21T06:13:52.775999+00:00"
+    },
+    "forecast_24h": {
+      "source": "https://data-api.binance.vision/api/v3/klines",
+      "symbol": "BTC-USDT",
+      "data_source": "live",
+      "stale": false,
+      "disclaimer": "Statistical baseline for educational purposes only, not financial advice.",
+      "current_price": 45712.61,
+      "horizon": "24h",
+      "predicted_change_pct": 0.01630950292300879,
+      "horizon_days": 1,
+      "horizon_label": "1d",
+      "time_label": "next daily close",
+      "model": "xgb-v1",
+      "last_close": 46442.97,
+      "predicted": 46458.15994641336,
+      "low": 44542.23057102782,
+      "high": 47284.27830627744,
+      "mae": 0.01986058966141696,
+      "naive_mae": 0.01879893205876015,
+      "beats_naive": false,
+      "baseline_warning": "Model does not beat baseline",
+      "directional_accuracy": 0.43333333333333335,
+      "test_days": 90,
+      "error_range_label": "80% error range",
+      "factors": [
+        {
+          "name": "Price vs 20-day average",
+          "effect": -0.0004629080940503627
+        },
+        {
+          "name": "1-day return",
+          "effect": 0.0004179141251370311
+        },
+        {
+          "name": "7-day return",
+          "effect": 0.000341093196766451
+        },
+        {
+          "name": "14-day volatility",
+          "effect": 0.00021183033823035657
+        },
+        {
+          "name": "Volume change",
+          "effect": 0.00014263151388149709
+        }
+      ],
+      "candle_timestamp": "2026-12-20T23:59:59+00:00",
+      "updated": "2026-12-21T06:14:02.245202+00:00"
+    },
+    "forecast_7d": {
+      "source": "https://data-api.binance.vision/api/v3/klines",
+      "symbol": "BTC-USDT",
+      "data_source": "live",
+      "stale": false,
+      "disclaimer": "Statistical baseline for educational purposes only, not financial advice.",
+      "current_price": 45712.61,
+      "horizon": "7d",
+      "predicted_change_pct": 0.01736012537553051,
+      "horizon_days": 7,
+      "horizon_label": "7d",
+      "time_label": "over 7 days",
+      "model": "xgb-v1",
+      "last_close": 46442.97,
+      "predicted": 46506.18664084273,
+      "low": 40078.553190986786,
+      "high": 47711.18304952688,
+      "mae": 0.05992853377627328,
+      "naive_mae": 0.06024268896052321,
+      "beats_naive": true,
+      "baseline_warning": null,
+      "directional_accuracy": 0.6444444444444445,
+      "test_days": 90,
+      "error_range_label": "80% error range",
+      "factors": [
+        {
+          "name": "14-day volatility",
+          "effect": 0.011069030500948429
+        },
+        {
+          "name": "Price vs 20-day average",
+          "effect": -0.0025264958385378122
+        },
+        {
+          "name": "1-day return",
+          "effect": 0.0007177188526839018
+        },
+        {
+          "name": "Volume change",
+          "effect": 0.00017091006156988442
+        },
+        {
+          "name": "7-day return",
+          "effect": -0.00014132284559309483
+        }
+      ],
+      "candle_timestamp": "2026-12-20T23:59:59+00:00",
+      "updated": "2026-12-21T06:14:02.245202+00:00"
+    },
+    "forecast_30d": {
+      "source": "https://data-api.binance.vision/api/v3/klines",
+      "symbol": "BTC-USDT",
+      "data_source": "live",
+      "stale": false,
+      "disclaimer": "Statistical baseline for educational purposes only, not financial advice.",
+      "current_price": 45722.73,
+      "horizon": "30d",
+      "predicted_change_pct": 0.01575234024739988,
+      "horizon_days": 30,
+      "horizon_label": "30d",
+      "time_label": "over 30 days",
+      "model": "ridge-v1",
+      "last_close": 46442.97,
+      "predicted": 46442.97,
+      "low": 31445.94398833405,
+      "high": 50043.891774654134,
+      "mae": 0.18143090197198752,
+      "naive_mae": 0.18143090197198752,
+      "beats_naive": false,
+      "baseline_warning": "Model does not beat baseline",
+      "directional_accuracy": 0.6777777777777778,
+      "test_days": 90,
+      "error_range_label": "80% error range",
+      "factors": [
+        {
+          "name": "14-day volatility",
+          "effect": 0.031120138370871013
+        },
+        {
+          "name": "Price vs 20-day average",
+          "effect": -0.015584621097646913
+        },
+        {
+          "name": "1-day return",
+          "effect": 0.0031847494691884188
+        },
+        {
+          "name": "7-day return",
+          "effect": 0.0010935622935997961
+        },
+        {
+          "name": "Volume change",
+          "effect": -1.7401607748477183e-05
+        }
+      ],
+      "candle_timestamp": "2026-12-20T23:59:59+00:00",
+      "updated": "2026-12-21T06:14:02.245202+00:00"
+    },
+    "market_prediction": {
+      "source": "https://data-api.binance.vision/api/v3/klines",
+      "symbol": "BTC-USDT",
+      "ticker_source": "https://data-api.binance.vision/api/v3/ticker/24hr",
+      "data_source": "live",
+      "stale": false,
+      "updated": "2026-12-21T06:14:02.245202+00:00",
+      "candle_timestamp": "2026-12-20T23:59:59+00:00",
+      "market_direction": "Bearish",
+      "market_score": -1.1,
+      "indicator_type": "rule-based",
+      "btc_trend_7d": "Bearish",
+      "eth_change_24h": -0.025249999999999998,
+      "volatility_regime": "High",
+      "volatility_annualised": 0.6101686603556288,
+      "volume_change_24h_pct": -0.12367124353829248,
+      "fear_and_greed": {
+        "value": 14,
+        "label": "Extreme Fear",
+        "timestamp": "2026-12-21T06:14:28.582241+00:00",
+        "source": "https://api.alternative.me/fng/",
+        "unavailable": false
+      },
+      "short_term_outlook": "Negative momentum with technical resistance below 20-day MA",
+      "long_term_outlook": "Macro trend under pressure across multi-week timeframes",
+      "evidence": [
+        "BTC 7-day price return is -2.43%",
+        "Fear & Greed Index score is 14/100 (Extreme Fear)",
+        "Market volatility regime is High (61.0% annualised)",
+        "24h Bitcoin volume change: -12.4% vs previous period",
+        "Ethereum 24h price movement: -2.52%"
+      ],
+      "disclaimer": "Market predictions are rule-based indicators and algorithmic estimates, not guaranteed outcomes."
+    }
+  },
+  "evidence": [
+    {
+      "field": "btc_price",
+      "value": 45722.73,
+      "source": "https://data-api.binance.vision/api/v3/ticker/24hr"
+    },
+    {
+      "field": "btc_change_24h",
+      "value": -0.02001,
+      "source": "https://data-api.binance.vision/api/v3/ticker/24hr"
+    },
+    {
+      "field": "fear_and_greed_score",
+      "value": 14,
+      "source": "https://api.alternative.me/fng/"
+    },
+    {
+      "field": "market_direction",
+      "value": "Bearish",
+      "source": "rule-based-indicator"
+    },
+    {
+      "field": "forecast_beats_naive",
+      "value": false,
+      "source": "xgb-v1"
+    }
+  ],
+  "beats_naive": false,
+  "beats_naive_warning": "Model does not beat baseline",
+  "disclaimer": "Educational only, not financial advice.",
+  "updated": "2026-12-21T06:14:29.364550+00:00"
+}

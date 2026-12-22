@@ -1,0 +1,50 @@
+{
+  "source": "https://blockstream.info/api/mempool/recent",
+  "data_source": "live",
+  "stale": false,
+  "disclaimer": "Research estimate, not financial advice. Unusual does not mean fraud.",
+  "alerts": [
+    {
+      "txid": "b6a400a56c1bc372a6d11b032cf78863086035d6fb47beba219bf68e4428ce10",
+      "score": 0.5976359593833533,
+      "reason": "Unusually low fee in this sample"
+    },
+    {
+      "txid": "7d2403bb3a050ba8d9628982b2624f072a206fb382bf2a5bcd584ff80c03433b",
+      "score": 0.5331883533855415,
+      "reason": "Unusually high value in this sample"
+    },
+    {
+      "txid": "710d8d3cfe41e0315270fadafbce10719bc4a258fcbaa5e25202a5ff7b0d3171",
+      "score": 0.5239888042018603,
+      "reason": "Unusually low fee in this sample"
+    },
+    {
+      "txid": "61194e15208a5a991dd1acef1b314a67e85495d1f63c40de9d8d5fdd2c12dca7",
+      "score": 0.5042057688841621,
+      "reason": "Unusually high size in this sample"
+    },
+    {
+      "txid": "46a9fab2e67df290bcf265059b202f731c129093cee2926553a66dc96c8fa682",
+      "score": 0.47781449359434663,
+      "reason": "Unusually low value in this sample"
+    },
+    {
+      "txid": "3d715052a4522760201ac1408ff5d3f89dcbe9d5dfa64679aef182271427c25a",
+      "score": 0.47638518181889083,
+      "reason": "Unusually low size in this sample"
+    },
+    {
+      "txid": "c769e6cbb707f4bb3a55cea2b0d0ff187a2b3cc069ee32847e12304ae2b9055f",
+      "score": 0.46462302594775345,
+      "reason": "Unusually high value in this sample"
+    },
+    {
+      "txid": "be0e9b54838527bd8333d443a274b6a2b29641a2a3b732ab4bc0e88c6a186691",
+      "score": 0.4470043532214697,
+      "reason": "Unusually high fee rate in this sample"
+    }
+  ],
+  "sample_size": 10,
+  "updated": "2026-12-21T06:14:40.265062+00:00"
+}

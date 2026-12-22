@@ -1,0 +1,49 @@
+{
+  "source": "https://data-api.binance.vision/api/v3/klines?interval=1h",
+  "symbol": "BTC-USDT",
+  "data_source": "live_hourly",
+  "stale": false,
+  "disclaimer": "Statistical baseline for educational purposes only, not financial advice.",
+  "current_price": 45712.61,
+  "horizon": "1h",
+  "predicted_change_pct": 0.0017436166582971988,
+  "horizon_hours": 1,
+  "horizon_label": "1h",
+  "time_label": "next hour",
+  "model": "xgb-v1",
+  "last_close": 45773.54,
+  "predicted": 45792.315268290244,
+  "low": 45511.240332712965,
+  "high": 46186.630779709696,
+  "mae": 0.00445133142016463,
+  "naive_mae": 0.004531858025336857,
+  "beats_naive": true,
+  "baseline_warning": null,
+  "directional_accuracy": 0.5222222222222223,
+  "test_days": 90,
+  "error_range_label": "80% error range",
+  "factors": [
+    {
+      "name": "24-hour volatility",
+      "effect": 0.00032496111816726625
+    },
+    {
+      "name": "6-hour return",
+      "effect": 0.00029601191636174917
+    },
+    {
+      "name": "1-hour return",
+      "effect": 0.0002491117629688233
+    },
+    {
+      "name": "Hourly volume change",
+      "effect": 0.0001528458669781685
+    },
+    {
+      "name": "Price vs 12-hour average",
+      "effect": -1.8344848285778426e-05
+    }
+  ],
+  "candle_timestamp": "2026-12-21T05:59:59+00:00",
+  "updated": "2026-12-21T06:13:52.775999+00:00"
+}
