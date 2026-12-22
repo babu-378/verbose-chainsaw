@@ -55,6 +55,7 @@ def test_ai_market_analysis_endpoint(db_session: Session, monkeypatch):
     mock_fng = {"value": 60, "label": "Greed", "source": "fng"}
     monkeypatch.setattr("backend.app.services.analysis_service.fetch_live_ticker", lambda ttl=30: (mock_ticker, "2026-03-01T00:00:00Z", "binance", False))
     monkeypatch.setattr("backend.app.services.analysis_service.fetch_fear_and_greed", lambda ttl=3600: (mock_fng, "2026-03-01T00:00:00Z", False))
+    monkeypatch.setattr("backend.app.services.analysis_service.call_grok_llm", lambda *a, **kw: ("Mocked AI market analysis summary.", "Groq (mock)", ""))
 
     res = client.get("/v1/ai/analysis")
     assert res.status_code == 200, res.text

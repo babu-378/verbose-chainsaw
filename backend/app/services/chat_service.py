@@ -76,6 +76,23 @@ def process_chat_query(db: Session, message: str, history: list[dict[str, str]] 
         if not check_in_memory_rate_limit(client_ip, cfg.chat_rate_limit_per_min):
             raise HTTPException(status_code=429, detail="Rate limit exceeded. Please try again later.")
 
+    q_low = clean_msg.lower()
+
+    # Answer price questions from saved data BEFORE fetching any forecasts (< 0.001s)
+    if any(k in q_low for k in ["price", "how much is btc", "btc price", "cost of btc", "worth"]):
+        try:
+            ticker, _, _, _ = fetch_live_ticker(ttl=30)
+            btc_price = ticker.get("btc", {}).get("price", 0.0)
+            btc_change = ticker.get("btc", {}).get("change_24h", 0.0) * 100
+            if btc_price > 0:
+                return {
+                    "response": f"Bitcoin is currently trading at ${btc_price:,.2f} ({btc_change:+.2f}% over the last 24 hours).",
+                    "engine": "Direct (Saved Context)",
+                    "disclaimer": "Educational only, not financial advice.",
+                }
+        except Exception:
+            pass
+
     # 4. Gather live backend market context & all multi-horizon forecasts
     try:
         ticker, _, _, _ = fetch_live_ticker(ttl=30)
@@ -88,6 +105,9 @@ def process_chat_query(db: Session, message: str, history: list[dict[str, str]] 
     except Exception as exc:
         logger.warning("Could not fetch full market context for chat: %s", exc)
         ticker, fng, fc_1h, fc_24h, fc_7d, fc_30d, market_dash = {}, {}, {}, {}, {}, {}, {}
+
+    btc_price = ticker.get("btc", {}).get("price", 0.0)
+    btc_change = ticker.get("btc", {}).get("change_24h", 0.0) * 100
 
     # 5. Fixed System Prompt & Guardrails
     system_prompt = (

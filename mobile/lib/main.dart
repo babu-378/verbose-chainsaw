@@ -394,10 +394,14 @@ class MarketTab extends StatelessWidget {
       parser: (json) async {
         Map<String, dynamic> dash = {};
         try {
-          final r = await http.get(Uri.parse('$apiBaseUrl/v1/prediction/market')).timeout(const Duration(seconds: 10));
-          if (r.statusCode == 200) {
-            final dec = jsonDecode(utf8.decode(r.bodyBytes));
-            if (dec is Map<String, dynamic>) dash = dec;
+          final prefs = await SharedPreferences.getInstance();
+          String? dashJson = prefs.getString('cache_/v1/prediction/market');
+          if (dashJson == null) {
+            dashJson = await rootBundle.loadString('assets/seed/market.json');
+          }
+          final decoded = jsonDecode(dashJson);
+          if (decoded is Map<String, dynamic>) {
+            dash = decoded;
           }
         } catch (_) {}
         return {'ticker': json, 'dashboard': dash};
@@ -797,7 +801,7 @@ class _AiChatTabState extends State<AiChatTab> {
           'message': text,
           'history': history,
         }),
-      ).timeout(const Duration(seconds: 30));
+      ).timeout(const Duration(seconds: 90));
 
       if (r.statusCode != 200) {
         throw Exception('Server returned ${r.statusCode}');
@@ -818,7 +822,7 @@ class _AiChatTabState extends State<AiChatTab> {
       setState(() {
         messages.add({
           'role': 'assistant',
-          'text': 'Please try again.',
+          'text': 'Error: $e',
         });
         loading = false;
       });
