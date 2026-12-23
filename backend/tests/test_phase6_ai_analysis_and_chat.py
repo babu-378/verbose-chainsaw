@@ -168,18 +168,19 @@ def test_chat_india_pm(db_session: Session, monkeypatch):
 
 
 def test_chat_ethereum_spelling_mistake(db_session: Session, monkeypatch):
-    """Test POST /v1/ai/chat with 'ethirium price'."""
+    """Test POST /v1/ai/chat with 'ethirium price' - must NOT be a greeting and must show ETH price."""
     monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
         {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3250.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
     ))
     res = client.post("/v1/ai/chat", json={"message": "ethirium price"})
     assert res.status_code == 200
-    data = res.json()
-    assert "$3,250" in data["response"] or "Ethereum" in data["response"] or "ETH" in data["response"]
+    resp_text = res.json()["response"]
+    assert not any(g in resp_text.lower() for g in ["hello! how can i help", "vanakkam!"])
+    assert "$3,250" in resp_text or "3250" in resp_text or "Ethereum" in resp_text or "ETH" in resp_text
 
 
 def test_chat_bitcoin_price_last_week(db_session: Session, monkeypatch):
-    """Test POST /v1/ai/chat with 'bitcoin price last week'."""
+    """Test POST /v1/ai/chat with 'bitcoin price last week' - must NOT have wrong year (like 2022) or greeting."""
     mock_history = {
         "coin": "BTC",
         "start_date": "2026-02-22",
@@ -197,12 +198,14 @@ def test_chat_bitcoin_price_last_week(db_session: Session, monkeypatch):
 
     res = client.post("/v1/ai/chat", json={"message": "bitcoin price last week"})
     assert res.status_code == 200
-    data = res.json()
-    assert "60,200" in data["response"] or "62,500" in data["response"] or "Bitcoin" in data["response"]
+    resp_text = res.json()["response"]
+    assert not any(g in resp_text.lower() for g in ["hello! how can i help", "vanakkam!"])
+    assert "2022" not in resp_text
+    assert "60,200" in resp_text or "62,500" in resp_text or "Bitcoin" in resp_text
 
 
 def test_chat_ethereum_price_yesterday(db_session: Session, monkeypatch):
-    """Test POST /v1/ai/chat with 'ethereum price yesterday'."""
+    """Test POST /v1/ai/chat with 'ethereum price yesterday' - must NOT have wrong year (like 2022) or greeting."""
     mock_history = {
         "coin": "ETH",
         "start_date": "2026-02-28",
@@ -220,8 +223,10 @@ def test_chat_ethereum_price_yesterday(db_session: Session, monkeypatch):
 
     res = client.post("/v1/ai/chat", json={"message": "ethereum price yesterday"})
     assert res.status_code == 200
-    data = res.json()
-    assert "3,200" in data["response"] or "3,250" in data["response"] or "ETH" in data["response"] or "Ethereum" in data["response"]
+    resp_text = res.json()["response"]
+    assert not any(g in resp_text.lower() for g in ["hello! how can i help", "vanakkam!"])
+    assert "2022" not in resp_text
+    assert "3,200" in resp_text or "3,250" in resp_text or "ETH" in resp_text or "Ethereum" in resp_text
 
 
 def test_chat_bitcoin_price_last_year(db_session: Session, monkeypatch):

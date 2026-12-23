@@ -26,7 +26,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "get_price_history",
-            "description": "Fetch historical daily price candles (open, high, low, close, volume) for BTC or ETH over a date range. Call this tool when asked about historical prices like yesterday, last week, last month, last year, or specific historical dates.",
+            "description": "Fetch historical daily price candles (open, high, low, close, volume) for BTC or ETH over a date range. Call this tool when asked about historical prices for specific dates.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -49,6 +49,14 @@ TOOLS_SCHEMA = [
         }
     }
 ]
+
+
+def _has_word(text: str, words: list[str]) -> bool:
+    """Check if text contains any of words as a whole word (using regex \\b)."""
+    for w in words:
+        if re.search(r"\b" + re.escape(w) + r"\b", text, re.IGNORECASE):
+            return True
+    return False
 
 
 def check_in_memory_rate_limit(client_ip: str, limit_per_min: int = 20) -> bool:
@@ -185,6 +193,30 @@ def get_price_history(coin: str, start_date: str, end_date: str, db: Session | N
     }
 
 
+def _detect_relative_date_query(q_low: str, today_dt: datetime) -> tuple[str | None, str | None, str | None, str | None]:
+    """Detect relative date queries in Python and calculate exact start_date and end_date (YYYY-MM-DD)."""
+    is_eth = _has_word(q_low, ["eth", "ethereum", "ethirium", "etherium", "etheream", "etherum"])
+    coin = "ETH" if is_eth else "BTC"
+
+    if _has_word(q_low, ["yesterday"]):
+        s_date = (today_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+        return coin, s_date, s_date, "yesterday"
+    if "last week" in q_low or "past week" in q_low:
+        s_date = (today_dt - timedelta(days=7)).strftime("%Y-%m-%d")
+        e_date = (today_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+        return coin, s_date, e_date, "last week"
+    if "last month" in q_low or "past month" in q_low:
+        s_date = (today_dt - timedelta(days=30)).strftime("%Y-%m-%d")
+        e_date = (today_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+        return coin, s_date, e_date, "last month"
+    if "last year" in q_low or "past year" in q_low:
+        s_date = (today_dt - timedelta(days=365)).strftime("%Y-%m-%d")
+        e_date = (today_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+        return coin, s_date, e_date, "last year"
+
+    return None, None, None, None
+
+
 def _format_forecast_context(fc: dict[str, Any], label: str) -> str:
     """Format forecast dict into context string for Groq system prompt."""
     if not fc or not isinstance(fc, dict):
@@ -205,7 +237,7 @@ def _format_forecast_context(fc: dict[str, Any], label: str) -> str:
 
 
 def process_chat_query(db: Session, message: str, history: list[dict[str, str]] | None = None, client_ip: str = "127.0.0.1") -> dict[str, Any]:
-    """Process chat query securely with system guardrails, multi-horizon market context, and historical price tool."""
+    """Process chat query securely with system guardrails, pre-computed Python dates, and historical price tools."""
     cfg = get_settings()
 
     # 1. Input length validation
@@ -249,7 +281,8 @@ def process_chat_query(db: Session, message: str, history: list[dict[str, str]] 
         logger.warning("Could not fetch full market context for chat: %s", exc)
         ticker, fng, fc_1h, fc_24h, fc_7d, fc_30d, market_dash = {}, {}, {}, {}, {}, {}, {}
 
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today_dt = datetime.now(timezone.utc)
+    today_str = today_dt.strftime("%Y-%m-%d")
 
     btc_price = ticker.get("btc", {}).get("price", 0.0)
     btc_change = ticker.get("btc", {}).get("change_24h", 0.0) * 100
@@ -263,6 +296,28 @@ def process_chat_query(db: Session, message: str, history: list[dict[str, str]] 
     fng_val = fng.get("value", "N/A")
     fng_label = fng.get("label", "Unknown")
 
+    q_low = clean_msg.lower()
+
+    # Pre-compute relative dates in Python & pre-fetch price history to eliminate 2-step LLM tool calls & model year hallucinations
+    rel_coin, rel_start, rel_end, rel_label = _detect_relative_date_query(q_low, today_dt)
+    pre_fetched_history_ctx = ""
+    if rel_coin and rel_start and rel_end:
+        hist_data = get_price_history(rel_coin, rel_start, rel_end, db=db)
+        if hist_data and "start_price" in hist_data:
+            sp = hist_data["start_price"]
+            ep = hist_data["end_price"]
+            hp = hist_data["highest_price"]
+            lp = hist_data["lowest_price"]
+            chg = hist_data["period_change_pct"]
+            pre_fetched_history_ctx = (
+                f"\nPre-fetched Historical Price Data ({rel_coin} for {rel_label}, {rel_start} to {rel_end}):\n"
+                f"- Start Price on {rel_start}: ${sp:,.2f}\n"
+                f"- End Price on {rel_end}: ${ep:,.2f}\n"
+                f"- Period Highest: ${hp:,.2f}\n"
+                f"- Period Lowest: ${lp:,.2f}\n"
+                f"- Period Change: {chg:+.2f}%\n"
+            )
+
     system_prompt = (
         "You are CryptoIntel AI, an expert cryptocurrency and Bitcoin/Ethereum assistant. "
         f"Today's Date is {today_str} (UTC).\n"
@@ -271,7 +326,7 @@ def process_chat_query(db: Session, message: str, history: list[dict[str, str]] 
         "1. Greetings (e.g. 'hi', 'hello', 'vanakkam'): reply warmly and naturally in the user's language.\n"
         "2. General questions (e.g. 'what is bitcoin', 'India pm'): answer naturally, completely, and clearly using your general knowledge. Do not cut off mid-sentence.\n"
         "3. Live Price questions (e.g. 'bitcoin price now', 'ethirium price'): use the live market data provided in context. Understand spelling variations like 'ethirium', 'etherium', 'etheream' as Ethereum (ETH).\n"
-        "4. Historical Price questions (e.g. 'bitcoin price last week', 'ethereum price yesterday', 'bitcoin price last year', or specific past dates): ALWAYS call the get_price_history tool with coin ('BTC' or 'ETH') and the calculated start_date and end_date (YYYY-MM-DD) based on Today's Date. Report the start price, end price, highest/lowest, or period change from the tool result.\n"
+        "4. Historical Price questions (e.g. 'bitcoin price last week', 'ethereum price yesterday', 'bitcoin price last year'): Use the exact Pre-fetched Historical Price Data provided in context (or call get_price_history for specific custom dates). Report the exact dates, start price, end price, highest/lowest, or period change. Do NOT invent dates or change the year.\n"
         "5. Future Price questions (e.g. 'bitcoin price next week' means 7d horizon): use the saved prediction for the matching horizon (1h, 24h, 7d, 30d) from context. Show current price, predicted price or range, direction, and confidence/directional accuracy only if those fields exist. State clearly that it is an estimate, not a guarantee.\n"
         "6. Forecast availability: Project forecasts exist ONLY for Bitcoin (BTC). For Ethereum (ETH) or any period without project predictions, explicitly state that forecasts are unavailable for ETH. NEVER invent numbers or forecasts.\n"
         "7. Format output as clean, plain text only: no markdown, no asterisks, no bullet points, no tables."
@@ -288,6 +343,7 @@ def process_chat_query(db: Session, message: str, history: list[dict[str, str]] 
         f"- BTC 7d Forecast (Next Week): {_format_forecast_context(fc_7d, '7d')}\n"
         f"- BTC 30d Forecast (Next Month): {_format_forecast_context(fc_30d, '30d')}\n"
         f"- ETH Forecast: Forecast unavailable for Ethereum\n"
+        f"{pre_fetched_history_ctx}"
     )
 
     def tool_executor(fn_name: str, fn_args: dict[str, Any]) -> dict[str, Any]:
@@ -295,6 +351,17 @@ def process_chat_query(db: Session, message: str, history: list[dict[str, str]] 
             coin = fn_args.get("coin", "BTC")
             start = fn_args.get("start_date", today_str)
             end = fn_args.get("end_date", today_str)
+            # Correct any year hallucinations < 2024 to current year
+            current_year = today_str[:4]
+            try:
+                s_yr = start.split("-")[0]
+                if len(s_yr) == 4 and int(s_yr) < 2024:
+                    start = f"{current_year}{start[4:]}"
+                e_yr = end.split("-")[0]
+                if len(e_yr) == 4 and int(e_yr) < 2024:
+                    end = f"{current_year}{end[4:]}"
+            except Exception:
+                pass
             return get_price_history(coin, start, end, db)
         return {"error": f"Unknown tool '{fn_name}'"}
 
@@ -353,10 +420,11 @@ def generate_rule_based_chat_response(msg: str, ticker: dict, fng: dict, forecas
     is_tamil_script = any('\u0b80' <= c <= '\u0bff' for c in msg)
     is_tanglish = any(w in q for w in ["vanakkam", "vanakam", "enna", "pathu", "sollo", "theriuma", "ilaya", "ama", "nalla", "kudungu", "varum", "pogum", "ippo", "udhavi", "pathi"])
 
-    is_eth = any(k in q for k in ["eth", "ethereum", "ethirium", "etherium", "etheream", "etherum", "எத்திரியம்"])
+    # Strict whole-word ETH match (prevents false matches on "whether", "together", "something")
+    is_eth = _has_word(q, ["eth", "ethereum", "ethirium", "etherium", "etheream", "etherum", "எத்திரியம்"])
 
-    # 1. Greetings
-    if any(k in q for k in ["hi", "hello", "hey", "vanakkam", "vanakam", "namaste", "greetings", "வணக்கம்", "start"]):
+    # 1. Greetings (Strict whole-word matching prevents false matches on "ethirium" or "history")
+    if _has_word(q, ["hi", "hello", "hey", "vanakkam", "vanakam", "namaste", "greetings", "வணக்கம்", "start"]):
         if is_tamil_script:
             return "வணக்கம்! பிட்காயின் மற்றும் எத்திரியம் கிரிப்டோ தகவல்களுக்கு எவ்வாறு உதவ வேண்டும்?"
         elif is_tanglish or "vanakkam" in q or "vanakam" in q:
@@ -410,7 +478,7 @@ def generate_rule_based_chat_response(msg: str, ticker: dict, fng: dict, forecas
             return (
                 f"For {coin_target} {label} ({target_start} to {target_end}), "
                 f"the start price was ${sp:,.2f} and end price was ${ep:,.2f} "
-                f"(highest: ${hp:,.2f}, lowest: ${lp:,.2f}, 24h/period change: {chg:+.2f}%)."
+                f"(highest: ${hp:,.2f}, lowest: ${lp:,.2f}, period change: {chg:+.2f}%)."
             )
         else:
             return f"Historical price data for {coin_target} {label} ({target_start} to {target_end}) is currently unavailable."
@@ -482,6 +550,9 @@ def generate_rule_based_chat_response(msg: str, ticker: dict, fng: dict, forecas
     if any(k in q for k in ["price", "how much is btc", "btc price", "cost of btc", "worth", "now", "current"]):
         return f"Bitcoin is currently trading at ${btc_price:,.2f} ({btc_change:+.2f}% over the last 24 hours)."
 
-    # Fallback
+    # 6. Fallback: If query is not a price/market question, say assistant is busy instead of giving a BTC price!
+    if not any(k in q for k in ["btc", "bitcoin", "eth", "ethereum", "price", "market", "crypto", "trend", "sentiment", "predict", "forecast"]):
+        return "The AI assistant is currently busy. Please try again in a moment."
+
     eth_p_str = f"${eth_price:,.2f}" if eth_price else "N/A"
     return f"Bitcoin is trading at ${btc_price:,.2f} ({btc_change:+.2f}% 24h) and Ethereum is at {eth_p_str}. Market direction is {direction}. Feel free to ask about historical prices or forecasts!"
