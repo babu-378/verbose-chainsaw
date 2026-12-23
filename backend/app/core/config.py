@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     xai_api_key: str = ""
     xai_model: str = "grok-2-latest"
     ai_model: str = "openai/gpt-oss-120b"
-    ai_max_output_tokens: int = 120
+    ai_max_output_tokens: int = 800
     ai_temperature: float = 0.4
     chat_history_limit: int = 10
     chat_rate_limit_per_min: int = 20

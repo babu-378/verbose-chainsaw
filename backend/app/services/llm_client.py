@@ -1,8 +1,9 @@
 """Shared LLM client helper for Groq (and optional xAI Grok) API."""
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any
+from typing import Any, Callable
 import requests
 
 from backend.app.core.config import get_settings
@@ -20,8 +21,14 @@ def _log_ai_status() -> tuple[str, str, bool]:
 _PROVIDER, _KEY, _KEY_LOADED = _log_ai_status()
 
 
-def call_groq_llm(system_prompt: str, messages: list[dict[str, str]], market_context: str) -> tuple[str, str, str]:
-    """Call Groq API (or xAI fallback). Returns (response_text, engine_str, error_reason)."""
+def call_groq_llm(
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    market_context: str,
+    tools: list[dict[str, Any]] | None = None,
+    tool_executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+) -> tuple[str, str, str]:
+    """Call Groq API (or xAI fallback) with tool execution support. Returns (response_text, engine_str, error_reason)."""
     cfg = get_settings()
     provider = cfg.ai_provider.strip().lower()
     key = cfg.groq_api_key.strip() or cfg.xai_api_key.strip()
@@ -30,37 +37,32 @@ def call_groq_llm(system_prompt: str, messages: list[dict[str, str]], market_con
         return "", "Rule-based (no API key)", "no API key"
 
     full_system = f"{system_prompt}\n\n{market_context}"
-    full_messages = [{"role": "system", "content": full_system}]
+    full_messages: list[dict[str, Any]] = [{"role": "system", "content": full_system}]
     for m in messages:
         role = m.get("role", "user")
         content = m.get("content") or m.get("text") or ""
         if role in ("user", "assistant") and content:
             full_messages.append({"role": role, "content": content})
 
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+
+    payload: dict[str, Any] = {
+        "model": cfg.ai_model,
+        "messages": full_messages,
+        "temperature": cfg.ai_temperature,
+        "max_tokens": cfg.ai_max_output_tokens,
+    }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+
     try:
-        url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": cfg.ai_model,
-            "messages": full_messages,
-            "temperature": cfg.ai_temperature,
-            "max_tokens": cfg.ai_max_output_tokens,
-        }
         resp = requests.post(url, json=payload, headers=headers, timeout=cfg.chat_timeout_seconds)
-        if resp.status_code == 200:
-            data = resp.json()
-            choices = data.get("choices", [])
-            if choices:
-                msg_obj = choices[0].get("message", {})
-                content = msg_obj.get("content", "").strip()
-                if not content:
-                    return "", "Rule-based (Groq error: empty response)", "empty response"
-                return content, f"Groq ({cfg.ai_model})", ""
-            return "", "Rule-based (Groq error: empty response)", "empty response"
-        else:
+        if resp.status_code != 200:
             err_body = resp.text
             reason = f"HTTP {resp.status_code}"
             try:
@@ -77,6 +79,60 @@ def call_groq_llm(system_prompt: str, messages: list[dict[str, str]], market_con
                 if err_body:
                     reason = f"HTTP {resp.status_code} {err_body[:100]}"
             return "", f"Rule-based (Groq error: {reason})", err_body
+
+        data = resp.json()
+        choices = data.get("choices", [])
+        if not choices:
+            return "", "Rule-based (Groq error: empty response)", "empty response"
+
+        msg_obj = choices[0].get("message", {})
+        tool_calls = msg_obj.get("tool_calls")
+
+        # Handle tool calling
+        if tool_calls and tool_executor:
+            logger.info("Groq returned %d tool call(s)", len(tool_calls))
+            full_messages.append(msg_obj)
+
+            for tc in tool_calls:
+                fn_info = tc.get("function", {})
+                fn_name = fn_info.get("name")
+                raw_args = fn_info.get("arguments", "{}")
+                try:
+                    fn_args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                except Exception:
+                    fn_args = {}
+
+                logger.info("Executing LLM tool call '%s' with args %s", fn_name, fn_args)
+                tool_res = tool_executor(fn_name, fn_args)
+
+                full_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.get("id"),
+                    "name": fn_name,
+                    "content": json.dumps(tool_res),
+                })
+
+            # Send second request with tool outputs
+            payload_step2 = {
+                "model": cfg.ai_model,
+                "messages": full_messages,
+                "temperature": cfg.ai_temperature,
+                "max_tokens": cfg.ai_max_output_tokens,
+            }
+            resp2 = requests.post(url, json=payload_step2, headers=headers, timeout=cfg.chat_timeout_seconds)
+            if resp2.status_code == 200:
+                data2 = resp2.json()
+                choices2 = data2.get("choices", [])
+                if choices2:
+                    content2 = choices2[0].get("message", {}).get("content", "").strip()
+                    if content2:
+                        return content2, f"Groq ({cfg.ai_model})", ""
+
+        content = msg_obj.get("content", "").strip()
+        if not content:
+            return "", "Rule-based (Groq error: empty response)", "empty response"
+        return content, f"Groq ({cfg.ai_model})", ""
+
     except Exception as exc:
         err_msg = str(exc)
         logger.error("Groq API call exception: %s", err_msg)

@@ -839,7 +839,7 @@ class _AiChatTabState extends State<AiChatTab> {
                   child: Padding(
                     padding: EdgeInsets.all(24.0),
                     child: Text(
-                      'Ask CryptoIntel AI anything about current Bitcoin prices, forecasts, or market sentiment.',
+                      'Ask CryptoIntel AI anything about BTC/ETH prices, price history, forecasts, or market sentiment.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.grey),
                     ),
@@ -876,7 +876,7 @@ class _AiChatTabState extends State<AiChatTab> {
                 child: TextField(
                   controller: _controller,
                   decoration: const InputDecoration(
-                    hintText: 'Ask about BTC price, forecast, or sentiment...',
+                    hintText: 'Ask about BTC/ETH price, history, or forecast...',
                     border: OutlineInputBorder(),
                     contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   ),

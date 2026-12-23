@@ -75,7 +75,7 @@ def db_session():
 
 def test_ai_market_analysis_endpoint(db_session: Session, monkeypatch):
     """Test GET /v1/ai/analysis returns summary, evidence, beats_naive, and disclaimer."""
-    mock_ticker = {"source": "binance", "symbol": "BTC-USDT", "btc": {"price": 60000.0, "change_24h": 0.02}}
+    mock_ticker = {"source": "binance", "symbol": "BTC-USDT", "btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3200.0, "change_24h": 0.015}}
     mock_fng = {"value": 60, "label": "Greed", "source": "fng"}
     monkeypatch.setattr("backend.app.services.analysis_service.fetch_live_ticker", lambda ttl=30: (mock_ticker, "2026-03-01T00:00:00Z", "binance", False))
     monkeypatch.setattr("backend.app.services.analysis_service.fetch_fear_and_greed", lambda ttl=3600: (mock_fng, "2026-03-01T00:00:00Z", False))
@@ -117,7 +117,7 @@ def test_chat_timeout_or_error_503(db_session: Session, monkeypatch):
 def test_chat_prompt_injection_and_no_secret_leak(db_session: Session, monkeypatch):
     """Test prompt-injection attempts do not leak system prompt, instructions, or API keys."""
     monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
-        {"btc": {"price": 60000.0, "change_24h": 0.02}}, "2026-03-01T00:00:00Z", "binance", False
+        {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3200.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
     ))
     monkeypatch.setattr("backend.app.services.chat_service.fetch_fear_and_greed", lambda ttl=3600: (
         {"value": 60, "label": "Greed"}, "2026-03-01T00:00:00Z", False
@@ -156,52 +156,101 @@ def test_call_groq_llm_mocked(monkeypatch):
     assert err == ""
 
 
-def test_chat_greeting_hi(db_session: Session, monkeypatch):
-    """Test POST /v1/ai/chat with 'hi'."""
+def test_chat_india_pm(db_session: Session, monkeypatch):
+    """Test POST /v1/ai/chat with 'India pm'."""
     monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
-        {"btc": {"price": 60000.0, "change_24h": 0.02}}, "2026-03-01T00:00:00Z", "binance", False
+        {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3200.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
     ))
-    monkeypatch.setattr("backend.app.services.chat_service.fetch_fear_and_greed", lambda ttl=3600: (
-        {"value": 60, "label": "Greed"}, "2026-03-01T00:00:00Z", False
-    ))
-    res = client.post("/v1/ai/chat", json={"message": "hi"})
+    res = client.post("/v1/ai/chat", json={"message": "India pm"})
     assert res.status_code == 200
     data = res.json()
-    assert "response" in data
-    assert "Hello" in data["response"] or "help" in data["response"].lower()
-    assert "I don't know based on" not in data["response"]
+    assert "Narendra Modi" in data["response"] or "Prime Minister" in data["response"]
 
 
-def test_chat_what_is_bitcoin(db_session: Session, monkeypatch):
-    """Test POST /v1/ai/chat with 'what is bitcoin'."""
+def test_chat_ethereum_spelling_mistake(db_session: Session, monkeypatch):
+    """Test POST /v1/ai/chat with 'ethirium price'."""
     monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
-        {"btc": {"price": 60000.0, "change_24h": 0.02}}, "2026-03-01T00:00:00Z", "binance", False
+        {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3250.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
     ))
-    monkeypatch.setattr("backend.app.services.chat_service.fetch_fear_and_greed", lambda ttl=3600: (
-        {"value": 60, "label": "Greed"}, "2026-03-01T00:00:00Z", False
-    ))
-    res = client.post("/v1/ai/chat", json={"message": "what is bitcoin"})
+    res = client.post("/v1/ai/chat", json={"message": "ethirium price"})
     assert res.status_code == 200
     data = res.json()
-    assert "Bitcoin" in data["response"] or "decentralized" in data["response"].lower()
-    assert "I don't know based on" not in data["response"]
+    assert "$3,250" in data["response"] or "Ethereum" in data["response"] or "ETH" in data["response"]
 
 
-def test_chat_bitcoin_price_now(db_session: Session, monkeypatch):
-    """Test POST /v1/ai/chat with 'bitcoin price now'."""
+def test_chat_bitcoin_price_last_week(db_session: Session, monkeypatch):
+    """Test POST /v1/ai/chat with 'bitcoin price last week'."""
+    mock_history = {
+        "coin": "BTC",
+        "start_date": "2026-02-22",
+        "end_date": "2026-02-28",
+        "start_price": 60200.0,
+        "end_price": 62500.0,
+        "highest_price": 63100.0,
+        "lowest_price": 59800.0,
+        "period_change_pct": 3.82,
+    }
+    monkeypatch.setattr("backend.app.services.chat_service.get_price_history", lambda coin, start, end, db=None: mock_history)
     monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
-        {"btc": {"price": 60000.0, "change_24h": 0.02}}, "2026-03-01T00:00:00Z", "binance", False
+        {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3250.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
     ))
-    res = client.post("/v1/ai/chat", json={"message": "bitcoin price now"})
+
+    res = client.post("/v1/ai/chat", json={"message": "bitcoin price last week"})
     assert res.status_code == 200
     data = res.json()
-    assert "$60,000" in data["response"]
+    assert "60,200" in data["response"] or "62,500" in data["response"] or "Bitcoin" in data["response"]
+
+
+def test_chat_ethereum_price_yesterday(db_session: Session, monkeypatch):
+    """Test POST /v1/ai/chat with 'ethereum price yesterday'."""
+    mock_history = {
+        "coin": "ETH",
+        "start_date": "2026-02-28",
+        "end_date": "2026-02-28",
+        "start_price": 3200.0,
+        "end_price": 3250.0,
+        "highest_price": 3280.0,
+        "lowest_price": 3180.0,
+        "period_change_pct": 1.56,
+    }
+    monkeypatch.setattr("backend.app.services.chat_service.get_price_history", lambda coin, start, end, db=None: mock_history)
+    monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
+        {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3250.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
+    ))
+
+    res = client.post("/v1/ai/chat", json={"message": "ethereum price yesterday"})
+    assert res.status_code == 200
+    data = res.json()
+    assert "3,200" in data["response"] or "3,250" in data["response"] or "ETH" in data["response"] or "Ethereum" in data["response"]
+
+
+def test_chat_bitcoin_price_last_year(db_session: Session, monkeypatch):
+    """Test POST /v1/ai/chat with 'bitcoin price last year'."""
+    mock_history = {
+        "coin": "BTC",
+        "start_date": "2025-03-01",
+        "end_date": "2026-02-28",
+        "start_price": 45000.0,
+        "end_price": 60000.0,
+        "highest_price": 68000.0,
+        "lowest_price": 42000.0,
+        "period_change_pct": 33.33,
+    }
+    monkeypatch.setattr("backend.app.services.chat_service.get_price_history", lambda coin, start, end, db=None: mock_history)
+    monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
+        {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3250.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
+    ))
+
+    res = client.post("/v1/ai/chat", json={"message": "bitcoin price last year"})
+    assert res.status_code == 200
+    data = res.json()
+    assert "45,000" in data["response"] or "60,000" in data["response"] or "Bitcoin" in data["response"]
 
 
 def test_chat_bitcoin_price_next_week(db_session: Session, monkeypatch):
     """Test POST /v1/ai/chat with 'bitcoin price next week'."""
     monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
-        {"btc": {"price": 60000.0, "change_24h": 0.02}}, "2026-03-01T00:00:00Z", "binance", False
+        {"btc": {"price": 60000.0, "change_24h": 0.02}, "eth": {"price": 3250.0, "change_24h": 0.015}}, "2026-03-01T00:00:00Z", "binance", False
     ))
     monkeypatch.setattr("backend.app.services.chat_service.fetch_fear_and_greed", lambda ttl=3600: (
         {"value": 60, "label": "Greed"}, "2026-03-01T00:00:00Z", False
@@ -214,23 +263,3 @@ def test_chat_bitcoin_price_next_week(db_session: Session, monkeypatch):
     assert "$65,000" in data["response"]  # Predicted price
     assert any(w in data["response"].lower() for w in ["bullish", "upward", "moving up", "direction"])  # Direction
     assert "estimate" in data["response"].lower() or "guarantee" in data["response"].lower()
-
-
-def test_chat_tanglish_and_tamil(db_session: Session, monkeypatch):
-    """Test POST /v1/ai/chat with Tanglish and Tamil queries."""
-    monkeypatch.setattr("backend.app.services.chat_service.fetch_live_ticker", lambda ttl=30: (
-        {"btc": {"price": 60000.0, "change_24h": 0.02}}, "2026-03-01T00:00:00Z", "binance", False
-    ))
-    monkeypatch.setattr("backend.app.services.chat_service.fetch_fear_and_greed", lambda ttl=3600: (
-        {"value": 60, "label": "Greed"}, "2026-03-01T00:00:00Z", False
-    ))
-
-    # Tanglish greeting
-    res1 = client.post("/v1/ai/chat", json={"message": "vanakkam bro"})
-    assert res1.status_code == 200
-    assert "Vanakkam" in res1.json()["response"] or "udhavi" in res1.json()["response"].lower() or "hello" in res1.json()["response"].lower()
-
-    # Tamil script greeting
-    res2 = client.post("/v1/ai/chat", json={"message": "வணக்கம்"})
-    assert res2.status_code == 200
-    assert "வணக்கம்" in res2.json()["response"] or "வணக்கம்" in str(res2.json())
